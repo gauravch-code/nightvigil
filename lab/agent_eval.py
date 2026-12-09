@@ -87,8 +87,8 @@ def generation(name: str) -> int:
     return int(kubectl("-n", "shop", "get", "deploy", name, "-o", "jsonpath={.metadata.generation}"))
 
 
-def judge(name: str, c: dict, row: dict | None, gen_before: int) -> dict:
-    out = {"case": name, "checks": {}}
+def judge(case: str, name: str, c: dict, row: dict | None, gen_before: int) -> dict:
+    out = {"case": case, "deployment": name, "checks": {}}
     if not row:
         out["checks"]["an incident was opened"] = False
         return out
@@ -136,14 +136,14 @@ def main() -> None:
                 continue
             row = incident(names[k])
             if row and row["status"] in DONE:
-                results[k] = judge(k, c, row, gens[k])
+                results[k] = judge(k, names[k], c, row, gens[k])
                 ok = all(results[k]["checks"].values())
                 print(f"{'PASS' if ok else 'FAIL'}  {k:16} {results[k].get('status'):10} "
                       f"{results[k].get('category')}  {results[k]['checks']}", flush=True)
         time.sleep(5)
     for k, c in cases.items():
         if k not in results:
-            results[k] = judge(k, c, incident(names[k]), gens[k])
+            results[k] = judge(k, names[k], c, incident(names[k]), gens[k])
             print(f"TIMEOUT {k}: {results[k]}", flush=True)
     with open(ROOT / "agent-eval.jsonl", "a", encoding="utf-8") as fh:
         for k in cases:
