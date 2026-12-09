@@ -25,7 +25,7 @@ agents:
 # notifySecret empty to send nothing. Messages are written by code and cannot ping channels.
 notify:
   secret: ""             # keys, all optional: slack-url, discord-url, webhook-url, webhook-secret
-  events: awaiting_approval,escalated,failed,rolled_back,unknown,proposed,resolved
+  events: awaiting_approval,escalated,denied,failed,rolled_back,unknown,proposed,resolved
 
 # GitHub: an issue for each incident that needs a person, and pull requests for apps deployed from Git
 # (Argo CD, Flux, a pipeline). Such apps are never changed directly for a lasting fix; with

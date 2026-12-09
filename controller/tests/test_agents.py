@@ -269,3 +269,18 @@ def test_client_drops_temperature_for_models_that_refuse_it():
         return ok({"content": "fine"})
     c, _ = client(h)
     assert c.chat([], [])["content"] == "fine" and seen == [True, False]
+
+
+def test_token_use_is_recorded_but_not_sent_back():
+    sent = []
+
+    def h(req):
+        sent.append(json.loads(req.content))
+        msg = {"content": "thinking"} if len(sent) == 1 else {"content": None, "tool_calls": [call("done", answer="x")]}
+        return httpx.Response(200, json={"choices": [{"message": msg}],
+                                         "usage": {"prompt_tokens": 1200, "completion_tokens": 40}})
+    c, _ = client(h)
+    res = Agent("a", "sys", [done_tool()], c).run("go")
+    assert res.final == {"answer": "x"} and len(sent) == 2
+    assert [(s["tokens_in"], s["tokens_out"]) for s in res.steps if s["kind"] == "usage"] == [(1200, 40)] * 2
+    assert all("_usage" not in m for m in sent[1]["messages"])

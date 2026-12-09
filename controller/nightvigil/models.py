@@ -168,5 +168,6 @@ class Status(str, Enum):
 
 
 ACTIVE = {Status.OPEN, Status.INVESTIGATING, Status.AWAITING, Status.EXECUTING, Status.VERIFYING}
+# after these, repeated alerts join the old incident for the quiet period instead of running the agents again
 NEEDS_PERSON = {Status.ESCALATED, Status.ROLLED_BACK, Status.UNKNOWN, Status.REJECTED, Status.OBSERVED,
-                Status.PROPOSED}
+                Status.PROPOSED, Status.DENIED, Status.FAILED}

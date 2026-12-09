@@ -85,6 +85,10 @@ class ChatClient:
                         raise LLMError(f"unreadable answer: {e}") from e
                     msg.setdefault("content", None)
                     msg["tool_calls"] = msg.get("tool_calls") or []
+                    u = r.json().get("usage") or {}
+                    # kept apart from the message, which is sent back to the model as it came
+                    msg["_usage"] = {"in": int(u.get("prompt_tokens") or 0),
+                                     "out": int(u.get("completion_tokens") or 0)}
                     return msg
             if attempt < self.retries:
                 self.sleep(min(2 ** attempt * 2, 30))

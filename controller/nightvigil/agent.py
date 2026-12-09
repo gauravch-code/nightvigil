@@ -123,6 +123,9 @@ class Agent:
                 res.error = f"model unavailable: {e}"
                 self._note(res, "error", text=res.error)
                 return res
+            usage = msg.pop("_usage", None)
+            if usage:
+                self._note(res, "usage", tokens_in=usage["in"], tokens_out=usage["out"])
             msgs.append(msg)
             if msg.get("content"):
                 self._note(res, "thought", text=_short(msg["content"], MAX_TRACE))

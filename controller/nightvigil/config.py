@@ -33,6 +33,7 @@ class Settings(BaseModel):
     approval_ttl_s: int = 900
     rollout_timeout_s: int = 180
     soak_s: int = 60
+    leak_points: float = Field(default=10.0, gt=0)  # growth in the second half of the check that means a leak
     poll_s: float = 3.0
     # the agents' model: any provider with an OpenAI-compatible chat API. Empty = hand everything to a person
     llm_provider: Literal["", "gemini", "openai", "ollama", "custom"] = ""
@@ -47,7 +48,7 @@ class Settings(BaseModel):
     notify_discord_url: str = Field(default="", repr=False)
     notify_webhook_url: str = Field(default="", repr=False)
     notify_webhook_secret: str = Field(default="", repr=False)
-    notify_on: str = "awaiting_approval,escalated,failed,rolled_back,unknown,proposed,resolved"
+    notify_on: str = "awaiting_approval,escalated,denied,failed,rolled_back,unknown,proposed,resolved"
     # GitHub: issues for incidents that need a person, and pull requests for apps deployed from Git
     github_token: str = Field(default="", repr=False)
     github_api_url: str = "https://api.github.com"

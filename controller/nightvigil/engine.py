@@ -257,6 +257,7 @@ class Engine:
             return False, f"rollout did not finish in {self.s.rollout_timeout_s}s", snap, True
 
         base, pods, seen, end = snap.restarts, set(snap.pods), False, self.clock() + self.s.soak_s
+        readings: list[tuple[float, float]] = []
         while self.clock() < end:
             self.sleep(self.s.poll_s)
             snap, errors = self._peek(alert.target, snap, errors)
@@ -269,8 +270,10 @@ class Engine:
             if snap.restarts > base:
                 return False, "containers are still crashing after the change", snap, True
             if set(snap.pods) != pods:  # scaled or rescheduled: start counting from these pods
-                base, pods = snap.restarts, set(snap.pods)
+                base, pods, readings = snap.restarts, set(snap.pods), []
             seen = seen or alert.container in snap.percent
+            if alert.container in snap.percent:
+                readings.append((self.clock(), snap.percent[alert.container]))
         if not self._memory_matters(alert, action):
             return True, f"stable for {self.s.soak_s}s: all pods available, no new crashes", snap, False
         if not snap.rolled_out:
@@ -280,6 +283,13 @@ class Engine:
         pct = snap.percent[alert.container]
         if pct >= self.s.threshold:
             return False, f"memory is still at {pct:.0f}% after {self.s.soak_s}s", snap, False
+        # start-up growth levels off; a leak keeps going. Judge only the second half of the check.
+        mid = end - self.s.soak_s / 2
+        late = [p for t, p in readings if t >= mid]
+        if len(late) >= 2 and late[-1] - late[0] >= self.s.leak_points:
+            return (False, f"memory is still climbing ({late[0]:.0f}% to {late[-1]:.0f}% of the limit in the last "
+                    f"{self.s.soak_s // 2}s), so it will run out again: likely a leak, which needs a code fix",
+                    snap, True)
         return True, f"stable for {self.s.soak_s}s: no crashes, memory at {pct:.0f}% of the limit", snap, False
 
     def _peek(self, t: Target, last: Snapshot | None, errors: int) -> tuple[Snapshot | None, int]:

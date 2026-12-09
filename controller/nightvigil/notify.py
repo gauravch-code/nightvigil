@@ -24,7 +24,7 @@ from .github import GitHub, GitHubError
 from .store import Store
 
 log = logging.getLogger("nightvigil")
-NEEDS_ISSUE = {"escalated", "failed", "rolled_back", "unknown"}
+NEEDS_ISSUE = {"escalated", "denied", "failed", "rolled_back", "unknown"}
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 TITLE = {"resolved": "fixed", "escalated": "needs a person", "awaiting_approval": "waiting for approval",
          "failed": "fix did not work", "rolled_back": "fix undone", "unknown": "outcome unclear",
