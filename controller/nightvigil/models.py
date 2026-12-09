@@ -103,6 +103,7 @@ class Revision(BaseModel):
     images: dict[str, str]
     image_only: bool        # differs from the current pod template only in images
     current_age_s: int      # how long ago the current revision was rolled out
+    ready: int = 0          # pods of that revision still ready: a stuck rollout leaves the old version serving
 
 
 def repository(image: str) -> str:

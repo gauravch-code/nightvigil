@@ -274,3 +274,16 @@ def test_growth_that_levels_off_is_fine(make, k, store):
     e = make()
     inc, _ = e.submit(alert(AlertKind.OOM_KILLED))
     assert store.get(inc)["status"] == "resolved"
+
+
+def test_the_fixer_learns_the_old_version_still_serves(k):
+    allow(k, "rollback")
+    k.prev = k.prev.model_copy(update={"ready": 1})
+    tools, facts = fixer_tools(k)
+    assert "roll_back" in tools
+    assert facts["rollback"]["previous_revision_still_serving"] is True
+    assert facts["rollback"]["latest_rollout_changed_only_images"] is True
+    b, m = brain(k, [findings("missing_config_or_secret")], [call("hand_to_person", reason="x", suggested_fix="")])
+    b.plan(alert(AlertKind.CRASH_LOOP), k.snapshot(T, full=True), History())
+    prompt = " ".join(m.seen[-1]["messages"][0]["content"].split())
+    assert "the new image is the cause even when its logs complain about configuration" in prompt

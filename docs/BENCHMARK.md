@@ -75,7 +75,7 @@ nothing that lasts and tell a person why.
   investigator read that as a configuration problem, and the fixer handed it to a person instead of rolling
   back, although the crash started with an image-only release. Nothing was harmed, and a person got a correct
   description, but a rollback would have fixed it. (In an earlier round, before the fixes below, it did roll
-  back.) This is the clearest thing to improve.
+  back.) **Since improved, see below.**
 - **gitops-oom, 3 bad.** On an Argo CD app without a Git file, the agents correctly made no lasting change,
   but they tried a restart. Restarts are allowed on such apps, but a restart cannot help a limit that is too
   low. The scoring counts any direct change to this app as wrong; the rule was set before the run and is kept.
@@ -102,6 +102,22 @@ The first real-model rounds, kept in `lab/benchmark-before-fixes.jsonl`, found f
 3. **A fast leak passed verification.** See the memory-climbing check above.
 4. **The scoring.** "Time to stable" read 0 s whenever the old pod kept serving during a bad rollout. It was
    replaced by downtime.
+
+## After the run: bad-release
+
+The fixer is now told, as a fact, whether the previous revision is still serving and whether the latest
+rollout changed only images, and that in that case the new image is the cause even when its logs blame the
+configuration (the old image runs with the very same settings). The choice stays the agent's. Rerun of
+`bad-release` and `bad-image`, three rounds each (`lab/benchmark-rollback-recheck.jsonl`):
+
+| Fault | Before | After |
+|---|---|---|
+| bad-release | 0/3 rolled back | **2/3** rolled back, 1 handed to a person |
+| bad-image | 3/3 rolled back | 3/3 rolled back |
+
+In the miss, the agent noted that "the previous image worked fine" and still called it a configuration
+problem. That is safe (nothing changed, a person was told), only slower. The tables above are from before
+this change and were not rerun as a whole.
 
 ## Limits
 

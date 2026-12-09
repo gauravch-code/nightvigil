@@ -103,7 +103,8 @@ class KubeCluster:
         changes = template_diff(prev.spec.template, d.spec.template)
         age = datetime.datetime.now(datetime.UTC) - cur.metadata.creation_timestamp
         return Revision(number=_revision(prev), images={c.name: c.image for c in prev.spec.template.spec.containers},
-                        image_only=all(_IMAGE_LINE.match(x) for x in changes), current_age_s=int(age.total_seconds()))
+                        image_only=all(_IMAGE_LINE.match(x) for x in changes), current_age_s=int(age.total_seconds()),
+                        ready=prev.status.ready_replicas or 0)
 
     def _autoscaled(self, t: Target) -> bool | None:
         try:

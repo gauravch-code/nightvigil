@@ -54,7 +54,10 @@ How to choose:
   allowed factor. A leak that grows without bound is not fixed by more memory.
 - roll_back: when the latest rollout broke the app (bad image, crash or failing probes that started with
   it) and the facts say a rollback is possible (only images changed, recently). The code restores the
-  previous revision's images; you do not pick them.
+  previous revision's images; you do not pick them. If the latest rollout changed only images and the
+  previous revision is still serving, the old image works with the very same settings, so the new image
+  is the cause even when its logs complain about configuration: roll back, and say in the reason what a
+  person should check in the new image.
 - scale_up: when pods are healthy but overloaded (unready under load, memory or latency rising with
   traffic) and more copies would share the load. Not for crashes, bad images or a dependency that is down.
 - hand_to_person: for everything else (bad image, broken settings, missing ConfigMap or Secret,
@@ -209,6 +212,7 @@ class AgentBrain:
         if h.rollbacks_day >= self.s.rollbacks_per_day:
             why.append("already rolled back today")
         return {"possible": not why, "why_not": why, "previous_revision": p.number, "previous_images": p.images,
+                "previous_revision_still_serving": p.ready > 0, "latest_rollout_changed_only_images": p.image_only,
                 "current_images": {c.name: c.image for c in snap.containers},
                 "current_revision_age_minutes": p.current_age_s // 60}
 
