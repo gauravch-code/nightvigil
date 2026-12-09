@@ -43,6 +43,7 @@ class AlertKind(str, Enum):
     CONFIG_ERROR = "config_error"        # the container cannot be created (missing ConfigMap, Secret, key...)
     UNSCHEDULABLE = "unschedulable"      # no node will take the pod
     ROLLOUT_STUCK = "rollout_stuck"      # the deployment passed its progress deadline
+    NOT_READY = "not_ready"              # pods run but stay unready (readiness probe failing)
 
 
 MEMORY_KINDS = {AlertKind.MEMORY_PRESSURE, AlertKind.OOM_KILLED}
@@ -60,6 +61,8 @@ class Alert(BaseModel):
 class ActionType(str, Enum):
     RESTART = "restart"
     SET_MEMORY = "set_memory"
+    ROLLBACK = "rollback"  # put the images of the previous revision back
+    SCALE = "scale"        # add replicas
     ESCALATE = "escalate"  # hand over to a person; never touches the cluster
 
 
@@ -68,21 +71,45 @@ class Action(BaseModel):
     type: ActionType
     container: str | None = None
     memory_bytes: int | None = None
+    replicas: int | None = None
+    images: dict[str, str] | None = None  # container -> image, for a rollback
     reason: str = ""
 
     @property
     def id(self) -> str:
-        return f"{self.type.value}:{to_mi(self.memory_bytes)}" if self.memory_bytes else self.type.value
+        if self.memory_bytes:
+            return f"{self.type.value}:{to_mi(self.memory_bytes)}"
+        if self.replicas:
+            return f"{self.type.value}:{self.replicas}"
+        if self.images:
+            return f"{self.type.value}:" + ",".join(f"{c}={i}" for c, i in sorted(self.images.items()))
+        return self.type.value
 
 
 class Container(BaseModel):
     name: str
     limit: str | None = None
     request: str | None = None
+    image: str | None = None
 
     @property
     def limit_bytes(self) -> int | None:
         return parse_bytes(self.limit) if self.limit else None
+
+
+class Revision(BaseModel):
+    """The revision before the current one, as a rollback would restore it."""
+    number: int
+    images: dict[str, str]
+    image_only: bool        # differs from the current pod template only in images
+    current_age_s: int      # how long ago the current revision was rolled out
+
+
+def repository(image: str) -> str:
+    """registry/name:tag@digest -> registry/name. Matches what the admission policy computes."""
+    base = image.split("@")[0]
+    colon = base.rfind(":")
+    return base[:colon] if colon > base.rfind("/") else base
 
 
 class Snapshot(BaseModel):
@@ -103,6 +130,9 @@ class Snapshot(BaseModel):
     template_incident: str | None = None  # incident id stamped by our last change
     restarts: int = 0                # container restarts summed over the current pods
     percent: dict[str, float] = {}   # container -> highest memory % over pods (missing = no metrics)
+    # read only when deciding and right before acting (snapshot(full=True)); None = not read
+    previous: Revision | None = None
+    autoscaled: bool | None = None   # a HorizontalPodAutoscaler manages the replica count
 
     def container(self, name: str) -> Container | None:
         return next((c for c in self.containers if c.name == name), None)

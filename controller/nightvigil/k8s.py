@@ -1,14 +1,16 @@
 """The only module that talks to Kubernetes, and the only one that can write to it.
 
-Two writes exist: a rolling restart and a memory-limit change. Both carry the resourceVersion the
-policy looked at, so if anyone changed the deployment in between, the API server rejects the write.
+Four writes exist: a rolling restart, a memory-limit change, an image rollback and a scale-up. Each
+carries the resourceVersion the policy looked at, so if anyone changed the deployment in between, the
+API server rejects the write. The admission policy in the chart limits them again, outside this code.
 """
 from __future__ import annotations
 
 import datetime
+import re
 from typing import Protocol
 
-from .models import Container, Snapshot, Target, parse_bytes
+from .models import Container, Revision, Snapshot, Target, parse_bytes
 from .redact import redact
 
 STAMP = "nightvigil.io/incident"
@@ -28,9 +30,11 @@ class Refused(Exception):
 
 
 class Cluster(Protocol):
-    def snapshot(self, t: Target) -> Snapshot: ...
+    def snapshot(self, t: Target, full: bool = False) -> Snapshot: ...
     def restart(self, snap: Snapshot, container: str, incident: str) -> None: ...
     def set_memory(self, snap: Snapshot, container: str, limit: str, request: str | None, incident: str) -> None: ...
+    def rollback(self, snap: Snapshot, images: dict[str, str], incident: str) -> None: ...
+    def scale(self, snap: Snapshot, replicas: int, incident: str) -> None: ...
     def logs(self, t: Target, container: str, lines: int = 20) -> str: ...
     def paused(self) -> bool: ...
     # read-only views for the investigating agent; each is limited to the target's own objects
@@ -50,6 +54,7 @@ class KubeCluster:
         except config.ConfigException:
             config.load_kube_config()
         self.core, self.apps, self.custom = client.CoreV1Api(), client.AppsV1Api(), client.CustomObjectsApi()
+        self.hpa = client.AutoscalingV2Api()
         self.ns, self.control, self.timeout = own_namespace, control, timeout
         self.ApiException = client.ApiException
 
@@ -70,7 +75,7 @@ class KubeCluster:
         pods = self.core.list_namespaced_pod(t.namespace, label_selector=label, _request_timeout=self.timeout).items
         return [p for p in pods if p.metadata.deletion_timestamp is None and p.status.phase in ("Running", "Pending")]
 
-    def snapshot(self, t: Target) -> Snapshot:
+    def snapshot(self, t: Target, full: bool = False) -> Snapshot:
         d = self.apps.read_namespaced_deployment(t.deployment, t.namespace, _request_timeout=self.timeout)
         pods = self._pods(t, d)
         restarts = sum(cs.restart_count for p in pods for cs in (p.status.container_statuses or []))
@@ -78,7 +83,7 @@ class KubeCluster:
         for c in d.spec.template.spec.containers:
             res = c.resources
             conts.append(Container(name=c.name, limit=(res.limits or {}).get("memory") if res else None,
-                                   request=(res.requests or {}).get("memory") if res else None))
+                                   request=(res.requests or {}).get("memory") if res else None, image=c.image))
         st = d.status
         return Snapshot(
             target=t, uid=d.metadata.uid, resource_version=d.metadata.resource_version,
@@ -87,7 +92,26 @@ class KubeCluster:
             available=st.available_replicas or 0, total=st.replicas or 0, generation=d.metadata.generation,
             observed_generation=st.observed_generation or 0, paused=bool(d.spec.paused),
             pods=[p.metadata.name for p in pods], restarts=restarts, percent=self._percent(t, pods),
-            template_incident=(d.spec.template.metadata.annotations or {}).get(STAMP))
+            template_incident=(d.spec.template.metadata.annotations or {}).get(STAMP),
+            previous=self._previous(t, d) if full else None, autoscaled=self._autoscaled(t) if full else None)
+
+    def _previous(self, t: Target, d) -> Revision | None:
+        rss = sorted(self._replicasets(t, d), key=_revision)
+        if len(rss) < 2:
+            return None
+        cur, prev = rss[-1], rss[-2]
+        changes = template_diff(prev.spec.template, d.spec.template)
+        age = datetime.datetime.now(datetime.UTC) - cur.metadata.creation_timestamp
+        return Revision(number=_revision(prev), images={c.name: c.image for c in prev.spec.template.spec.containers},
+                        image_only=all(_IMAGE_LINE.match(x) for x in changes), current_age_s=int(age.total_seconds()))
+
+    def _autoscaled(self, t: Target) -> bool | None:
+        try:
+            hpas = self.hpa.list_namespaced_horizontal_pod_autoscaler(t.namespace, _request_timeout=self.timeout).items
+        except Exception:
+            return None  # unknown; scaling stays off
+        return any(h.spec.scale_target_ref.kind == "Deployment" and h.spec.scale_target_ref.name == t.deployment
+                   for h in hpas)
 
     def _percent(self, t: Target, pods) -> dict[str, float]:
         """Highest memory use per container, as % of the limit the *pod* really has. Missing data stays missing."""
@@ -195,10 +219,9 @@ class KubeCluster:
 
     def rollout_history(self, t: Target) -> dict:
         d = self.apps.read_namespaced_deployment(t.deployment, t.namespace, _request_timeout=self.timeout)
-        rss = sorted(self._replicasets(t, d),
-                     key=lambda r: int((r.metadata.annotations or {}).get("deployment.kubernetes.io/revision", 0)))
+        rss = sorted(self._replicasets(t, d), key=_revision)
         now = datetime.datetime.now(datetime.UTC)
-        revs = [{"revision": int((r.metadata.annotations or {}).get("deployment.kubernetes.io/revision", 0)),
+        revs = [{"revision": _revision(r),
                  "created_s_ago": int((now - r.metadata.creation_timestamp).total_seconds()),
                  "replicas": r.status.replicas or 0, "ready": r.status.ready_replicas or 0,
                  "images": [c.image for c in r.spec.template.spec.containers]} for r in rss[-6:]]
@@ -217,6 +240,15 @@ class KubeCluster:
         self._patch(snap, {"template": {"metadata": {"annotations": {STAMP: incident}},
                                         "spec": {"containers": [{"name": container, "resources": res}]}}})
 
+    def rollback(self, snap: Snapshot, images: dict[str, str], incident: str) -> None:
+        self._patch(snap, {"template": {"metadata": {"annotations": {STAMP: incident}},
+                                        "spec": {"containers": [{"name": c, "image": i} for c, i in images.items()]}}})
+
+    def scale(self, snap: Snapshot, replicas: int, incident: str) -> None:
+        # the pod template is left alone (a stamp there would restart every pod), so the replica count and
+        # generation are what tell our change apart from anyone else's
+        self._patch(snap, {"replicas": replicas})
+
     def _patch(self, snap: Snapshot, spec: dict) -> None:
         body = {"metadata": {"resourceVersion": snap.resource_version, "uid": snap.uid}, "spec": spec}
         try:
@@ -230,6 +262,16 @@ class KubeCluster:
             raise Ambiguous(f"{e.status} {e.reason}") from e
         except Exception as e:
             raise Ambiguous(f"{type(e).__name__}: {e}") from e
+
+
+_IMAGE_LINE = re.compile(r"^[^:]+: image \S+ -> \S+$")
+
+
+def _revision(rs) -> int:
+    try:
+        return int((rs.metadata.annotations or {}).get("deployment.kubernetes.io/revision", 0))
+    except ValueError:
+        return 0
 
 
 # ---------------------------------------------------------------- compact views for the agent

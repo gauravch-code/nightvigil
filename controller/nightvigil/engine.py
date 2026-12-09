@@ -63,10 +63,12 @@ class Engine:
         return History(
             recent_restart=self.store.count_acted(now - self.s.escalation_window_s, t, ActionType.RESTART) > 0,
             actions_hour=self.store.count_acted(now - 3600, t), global_hour=self.store.count_acted(now - 3600),
-            raises_day=self.store.count_acted(now - 86400, t, ActionType.SET_MEMORY))
+            raises_day=self.store.count_acted(now - 86400, t, ActionType.SET_MEMORY),
+            rollbacks_day=self.store.count_acted(now - 86400, t, ActionType.ROLLBACK),
+            scales_day=self.store.count_acted(now - 86400, t, ActionType.SCALE))
 
     def decide(self, inc: str, alert: Alert) -> None:
-        snap, h = self.k.snapshot(alert.target), self.history(alert.target)
+        snap, h = self.k.snapshot(alert.target, full=True), self.history(alert.target)
         self.store.update(inc, status=Status.INVESTIGATING)
         plan = self.brain.plan(alert, snap, h)
         self.store.update(inc, status=Status.OPEN, action=plan.action.model_dump(mode="json"), planner=plan.who,
@@ -124,13 +126,15 @@ class Engine:
     def execute(self, inc: str, *, approved: bool) -> None:
         row = self.store.get(inc)
         alert, action = Alert(**row["alert"]), Action(**row["action"])
-        planned_limit = self._limit(Snapshot(**row["before"]), action)
+        planned = Snapshot(**row["before"])
         for _ in range(4):
             with self.act:  # one write at a time, so rate limits cannot be raced
-                snap = self.k.snapshot(alert.target)
+                snap = self.k.snapshot(alert.target, full=True)
                 d = check(self.s, action, snap, self.history(alert.target), paused=self.paused())
-                if action.type is ActionType.SET_MEMORY and self._limit(snap, action) != planned_limit:
+                if action.type is ActionType.SET_MEMORY and self._limit(snap, action) != self._limit(planned, action):
                     d = Decision(verdict="deny", reasons=["the memory limit changed since this was planned"])
+                elif snap.generation != planned.generation:
+                    d = Decision(verdict="deny", reasons=["the deployment changed since this was planned"])
                 if d.verdict not in (("allow", "approve") if approved else ("allow",)):
                     self._decided(inc, d)
                     return self._finish(inc, Status.DENIED, "; ".join(d.reasons))
@@ -145,7 +149,7 @@ class Engine:
                     self.store.update(inc, acted=None)
                     return self._finish(inc, Status.FAILED, f"Kubernetes refused the change: {e}")
                 except Ambiguous as e:
-                    if not self._landed(alert.target, inc):
+                    if not self._landed(alert.target, inc, action):
                         return self._finish(inc, Status.UNKNOWN, f"write outcome unclear: {e}")
                     break
             self.sleep(0.5)
@@ -156,6 +160,15 @@ class Engine:
         self._verify(inc, alert, action, snap)
 
     @staticmethod
+    def _ours(snap: Snapshot, inc: str, action: Action, before: Snapshot) -> bool:
+        """Is the deployment still as our change left it? Scaling leaves no stamp, so it is judged by the
+        replica count and by nothing else having changed since (one generation for our write)."""
+        if action.type is ActionType.SCALE:
+            return (snap.replicas == action.replicas and snap.generation <= before.generation + 1
+                    and snap.template_incident == before.template_incident)
+        return snap.template_incident == inc
+
+    @staticmethod
     def _limit(snap: Snapshot, action: Action) -> str | None:
         c = snap.container(action.container or "")
         return c.limit if c else None
@@ -163,23 +176,30 @@ class Engine:
     def _write(self, snap: Snapshot, action: Action, inc: str) -> None:
         if action.type is ActionType.RESTART:
             self.k.restart(snap, action.container, inc)
+        elif action.type is ActionType.ROLLBACK:
+            self.k.rollback(snap, action.images, inc)
+        elif action.type is ActionType.SCALE:
+            self.k.scale(snap, action.replicas, inc)
         else:
             c = snap.container(action.container)
             new = to_mi(action.memory_bytes)
             # keep Guaranteed pods Guaranteed; otherwise leave the owner's request alone
             self.k.set_memory(snap, c.name, new, new if c.request and c.request == c.limit else None, inc)
 
-    def _landed(self, t: Target, inc: str) -> bool:
+    def _landed(self, t: Target, inc: str, action: Action) -> bool:
         for _ in range(3):
             try:
-                return self.k.snapshot(t).template_incident == inc
+                snap = self.k.snapshot(t)
+                if action.type is ActionType.SCALE:
+                    return snap.replicas == action.replicas
+                return snap.template_incident == inc
             except Exception:
                 self.sleep(2)
         return False
 
     # ---------------------------------------------------------------- verify
     def _verify(self, inc: str, alert: Alert, action: Action, before: Snapshot) -> None:
-        ok, why, after, crashing = self._watch(inc, alert, action)
+        ok, why, after, crashing = self._watch(inc, alert, action, before)
         if after:
             self.store.update(inc, after=after.model_dump(mode="json"))
         if ok:
@@ -188,20 +208,25 @@ class Engine:
             return self._finish(inc, Status.UNKNOWN, why)
         if action.type is ActionType.SET_MEMORY and crashing:
             return self._undo(inc, alert.target, before.container(action.container), action, why)
+        if action.type is ActionType.SCALE:  # never scaled down by us: that power would also let us shrink apps
+            why += f"; left at {action.replicas} replicas (within the owner's maximum), a person should decide"
+        if action.type is ActionType.ROLLBACK:
+            why += "; the previous images did not help either, so this is not just a bad image"
         self._finish(inc, Status.FAILED, why)
 
     @staticmethod
     def _memory_matters(alert: Alert, action: Action) -> bool:
         return alert.kind in MEMORY_KINDS or action.type is ActionType.SET_MEMORY
 
-    def _watch(self, inc: str, alert: Alert, action: Action) -> tuple[bool | None, str, Snapshot | None, bool]:
+    def _watch(self, inc: str, alert: Alert, action: Action,
+               before: Snapshot) -> tuple[bool | None, str, Snapshot | None, bool]:
         """(healthy?, why, last snapshot, still crashing?). None means we could not tell."""
         snap, errors, end = None, 0, self.clock() + self.s.rollout_timeout_s
         while self.clock() < end:
             snap, errors = self._peek(alert.target, snap, errors)
             if errors > 5:
                 return None, "lost contact with the cluster while verifying", snap, False
-            if snap and snap.template_incident != inc:
+            if snap and not self._ours(snap, inc, action, before):
                 return None, "someone else changed the deployment while verifying", snap, False
             if snap and errors == 0 and snap.rolled_out:
                 break
@@ -217,7 +242,7 @@ class Engine:
                 return None, "lost contact with the cluster while verifying", snap, False
             if errors:
                 continue
-            if snap.template_incident != inc:
+            if not self._ours(snap, inc, action, before):
                 return None, "someone else changed the deployment while verifying", snap, False
             if snap.restarts > base:
                 return False, "containers are still crashing after the change", snap, True

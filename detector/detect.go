@@ -14,6 +14,7 @@ const (
 	ConfigError    = "config_error"
 	Unschedulable  = "unschedulable"
 	RolloutStuck   = "rollout_stuck"
+	NotReady       = "not_ready"
 )
 
 // waitingKinds: container waiting reasons that mean "this will not start on its own".
@@ -50,6 +51,7 @@ type Sample struct {
 	Waiting       string    // why the container is not running, e.g. ImagePullBackOff
 	Unschedulable time.Time // the scheduler has refused the pod since then (zero = schedulable)
 	RolloutStuck  bool      // the deployment passed its progress deadline
+	Unready       time.Time // running but not ready, continuously since then (zero = ready or not running)
 }
 
 type Config struct {
@@ -58,6 +60,7 @@ type Config struct {
 	OOMCount  int           // OOM kills inside the window; a single spike is not a pattern
 	OOMWindow time.Duration // how far back OOM kills count
 	Pending   time.Duration // how long a pod may wait for a node before it counts
+	Unready   time.Duration // how long a running container may stay unready before it counts
 }
 
 type memory struct {
@@ -128,6 +131,9 @@ func (d *Detector) Evaluate(now time.Time, samples []Sample) []Alert {
 		if !s.Unschedulable.IsZero() && now.Sub(s.Unschedulable) >= d.cfg.Pending {
 			raise(Unschedulable, "Unschedulable", nil)
 		}
+		if !s.Unready.IsZero() && now.Sub(s.Unready) >= d.cfg.Unready {
+			raise(NotReady, "NotReady", nil)
+		}
 		if s.RolloutStuck {
 			raise(RolloutStuck, "ProgressDeadlineExceeded", nil)
 		}
@@ -162,8 +168,8 @@ func (d *Detector) Evaluate(now time.Time, samples []Sample) []Alert {
 }
 
 func rank(kind string) int {
-	return map[string]int{MemoryPressure: 1, RolloutStuck: 2, Unschedulable: 3, CrashLoop: 4, ConfigError: 5,
-		ImagePull: 6, OOMKilled: 7}[kind]
+	return map[string]int{NotReady: 1, MemoryPressure: 2, RolloutStuck: 3, Unschedulable: 4, CrashLoop: 5,
+		ConfigError: 6, ImagePull: 7, OOMKilled: 8}[kind]
 }
 
 func keepAfter(ts []time.Time, cut time.Time) []time.Time {

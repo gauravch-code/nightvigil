@@ -132,6 +132,16 @@ func podSamples(t Target, p *corev1.Pod, use map[string]usage) []Sample {
 		if term != nil {
 			s.LastOOM, s.LastFinished = term.Reason == "OOMKilled", term.FinishedAt.Time
 		}
+		if r := st.State.Running; r != nil && !st.Ready {
+			// counted from whichever is later: the container start or the pod losing readiness, so a
+			// container that keeps crashing and coming back never looks like a long unready stretch
+			s.Unready = r.StartedAt.Time
+			for _, c := range p.Status.Conditions {
+				if c.Type == corev1.PodReady && c.Status == corev1.ConditionFalse && c.LastTransitionTime.After(s.Unready) {
+					s.Unready = c.LastTransitionTime.Time
+				}
+			}
+		}
 		if st.State.Waiting != nil {
 			s.Waiting = st.State.Waiting.Reason
 			s.BackOff = s.Waiting == "CrashLoopBackOff"
@@ -205,7 +215,8 @@ func main() {
 	every := time.Duration(envInt("NV_INTERVAL_S", 10)) * time.Second
 	d := NewDetector(Config{Threshold: float64(envInt("NV_THRESHOLD", 85)), Sustained: envInt("NV_SUSTAINED", 2),
 		OOMCount: envInt("NV_OOM_COUNT", 2), OOMWindow: time.Duration(envInt("NV_OOM_WINDOW_S", 600)) * time.Second,
-		Pending: time.Duration(envInt("NV_PENDING_S", 90)) * time.Second})
+		Pending: time.Duration(envInt("NV_PENDING_S", 90)) * time.Second,
+		Unready: time.Duration(envInt("NV_UNREADY_S", 120)) * time.Second})
 	out := sender{env("NV_CONTROLLER_URL", "http://nightvigil-controller:8080"), secret,
 		&http.Client{Timeout: 5 * time.Second}}
 	log.Printf("watching %v every %s", namespaces, every)

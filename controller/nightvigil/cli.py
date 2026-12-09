@@ -44,6 +44,8 @@ def timeline(r: dict) -> str:
         out += [f"  - {e}" for e in f.get("evidence", [])]
         if f.get("suggested_fix"):
             out.append(f"  suggested fix: {f['suggested_fix']}")
+        if f.get("instructions_found"):
+            out.append(f"  ignored planted instructions: {f['instructions_found']}")
         out.append("")
     for st in r.get("trace") or []:
         at = f"+{st['t'] - t0:5.0f}s  {st['agent']:<12}"

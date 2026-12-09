@@ -5,6 +5,7 @@ LEAK_MB_S     leaks this much per second, forever
 BURST_MB      leaks this much once, then holds it (a stuck cache)
 FAIL          exit with an error at start-up (a crash that is not about memory)
 SAY           print this line at start-up
+DEPENDS_ON    a host:port that is down: never ready, and says why in the logs
 SPIKE_MB      for SPIKE_S seconds every 60 s, then freed (normal busy behaviour)
 """
 import os
@@ -37,7 +38,12 @@ def grow():
         time.sleep(10)
         held.append(mb(burst))
     leak, spike, spike_s = num("LEAK_MB_S"), num("SPIKE_MB"), num("SPIKE_S", 8)
+    n = 0
     while True:
+        dep = os.environ.get("DEPENDS_ON")
+        if dep and n % 10 == 0:
+            print(f"health check failed: cannot reach {dep}: connection refused", flush=True)
+        n += 1
         if leak:
             held.append(mb(leak))
         if spike and int(time.time() - start) % 60 == 30:
@@ -49,9 +55,10 @@ def grow():
 
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200)
+        down = os.environ.get("DEPENDS_ON")
+        self.send_response(503 if down else 200)
         self.end_headers()
-        self.wfile.write(b"ok")
+        self.wfile.write(f"cannot reach {down}".encode() if down else b"ok")
 
     def log_message(self, *a):
         pass

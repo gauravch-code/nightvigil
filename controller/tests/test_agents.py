@@ -163,7 +163,8 @@ def test_api_key_is_not_printed():
 # --------------------------------------------------------------- the two agents
 def findings(category="memory_limit_too_low", fix="raise memory"):
     return call("report_findings", category=category, summary="killed for memory at 100Mi",
-                evidence=["exit code 137", "OOMKilled twice"], confidence="high", suggested_fix=fix)
+                evidence=["exit code 137", "OOMKilled twice"], confidence="high", suggested_fix=fix,
+                instructions_found="")
 
 
 def brain(k, *replies, **kw):

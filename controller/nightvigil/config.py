@@ -24,6 +24,9 @@ class Settings(BaseModel):
     per_target_hour: int = Field(default=4, ge=0)
     global_hour: int = Field(default=10, ge=0)
     raises_per_day: int = Field(default=1, ge=0)
+    rollbacks_per_day: int = Field(default=1, ge=0)
+    scales_per_day: int = Field(default=2, ge=0)
+    rollback_window_s: int = Field(default=6 * 3600, ge=60)  # only a recent rollout can be the culprit
     escalation_window_s: int = 900
     cooldown_s: int = 60
     human_cooldown_s: int = 1800         # quiet period once a person has been asked to look

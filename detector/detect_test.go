@@ -8,7 +8,8 @@ import (
 var (
 	t0  = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	api = Target{"shop", "api"}
-	cfg = Config{Threshold: 85, Sustained: 2, OOMCount: 2, OOMWindow: 10 * time.Minute, Pending: 90 * time.Second}
+	cfg = Config{Threshold: 85, Sustained: 2, OOMCount: 2, OOMWindow: 10 * time.Minute, Pending: 90 * time.Second,
+		Unready: 120 * time.Second}
 )
 
 func at(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
@@ -187,4 +188,17 @@ func TestMostSeriousKindWinsPerContainer(t *testing.T) {
 	stuck := Sample{Target: api, PodUID: "deployment/u", Container: "app", RolloutStuck: true}
 	d.Evaluate(at(0), []Sample{waiting("ImagePullBackOff"), stuck})
 	want(t, d.Evaluate(at(10), []Sample{waiting("ImagePullBackOff"), stuck}), ImagePull)
+}
+
+func TestUnreadyOnlyAfterItLasts(t *testing.T) {
+	d := NewDetector(cfg)
+	s := Sample{Target: api, PodUID: "p1", Container: "app", Unready: at(0)}
+	want(t, d.Evaluate(at(60), []Sample{s}))
+	want(t, d.Evaluate(at(125), []Sample{s}), NotReady)
+}
+
+func TestACrashBeatsUnready(t *testing.T) {
+	d := NewDetector(cfg)
+	s := Sample{Target: api, PodUID: "p1", Container: "app", Unready: at(0), BackOff: true, Restarts: 3}
+	want(t, d.Evaluate(at(200), []Sample{s}), CrashLoop)
 }

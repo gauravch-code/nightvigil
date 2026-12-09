@@ -1,8 +1,16 @@
 {{- if .Values.admissionPolicy }}
 {{- $same := "(!has(a.%s) && !has(b.%s)) || (has(a.%s) && has(b.%s) && a.%s == b.%s)" }}
+{{- $repo := "(%[1]s.split('@')[0].lastIndexOf(':') > %[1]s.split('@')[0].lastIndexOf('/') ? %[1]s.split('@')[0].substring(0, %[1]s.split('@')[0].lastIndexOf(':')) : %[1]s.split('@')[0])" }}
 # Second line of defence, outside the agent's own code. Even with a fully compromised controller, the API
-# server only accepts memory and annotation changes from it, only on Deployments that opted in, and only
-# up to the cap. The listed parts of the Deployment have to stay exactly as they were.
+# server accepts only these changes from it, only on Deployments that opted in, and only the ones the
+# owner's nightvigil.io/allow annotation lists (default: restart, memory):
+#   memory  - memory limits and requests, up to the cap
+#   scale   - more replicas, at most double and at most nightvigil.io/max-replicas; never fewer
+#   rollback - a different tag or digest of the same image repository; nothing else in the container
+# A rolling restart only touches pod-template annotations, which are not checked. Everything else listed
+# below has to stay exactly as it was. What remains possible for a compromised controller: switching an
+# opted-in app to another tag of its own repository, adding replicas within the owner's maximum, and
+# raising memory within the cap.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: nightvigil-{{ .Release.Namespace }}}
@@ -14,6 +22,16 @@ spec:
   matchConditions:
     - name: only-the-agent
       expression: request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:nightvigil-controller"
+  variables:
+    - name: allow
+      expression: >-
+        has(oldObject.metadata.annotations) && 'nightvigil.io/allow' in oldObject.metadata.annotations
+        ? oldObject.metadata.annotations['nightvigil.io/allow'].split(',').map(x, x.trim()) : ['restart', 'memory']
+    - name: maxReplicas
+      expression: >-
+        has(oldObject.metadata.annotations) && 'nightvigil.io/max-replicas' in oldObject.metadata.annotations
+        && oldObject.metadata.annotations['nightvigil.io/max-replicas'].matches('^[0-9]{1,4}$')
+        ? int(oldObject.metadata.annotations['nightvigil.io/max-replicas']) : 0
   validations:
     - expression: >-
         has(oldObject.metadata.annotations) && 'nightvigil.io/enabled' in oldObject.metadata.annotations
@@ -23,17 +41,33 @@ spec:
         has(object.metadata.annotations) && object.metadata.annotations == oldObject.metadata.annotations
       message: the agent may not change the owner's annotations
     - expression: >-
-        object.spec.replicas == oldObject.spec.replicas && object.spec.selector == oldObject.spec.selector
-        && object.spec.strategy == oldObject.spec.strategy
+        object.spec.selector == oldObject.spec.selector && object.spec.strategy == oldObject.spec.strategy
         && object.spec.template.metadata.labels == oldObject.spec.template.metadata.labels
-      message: the agent may not scale or change the rollout
+        && has(object.spec.paused) == has(oldObject.spec.paused)
+        && (!has(object.spec.paused) || object.spec.paused == oldObject.spec.paused)
+      message: the agent may not change the rollout
+    - expression: >-
+        object.spec.replicas == oldObject.spec.replicas
+        || ('scale' in variables.allow && object.spec.replicas > oldObject.spec.replicas
+            && object.spec.replicas <= 2 * oldObject.spec.replicas && object.spec.replicas <= variables.maxReplicas
+            && object.spec.template == oldObject.spec.template)
+      message: the agent may only add replicas, at most double and at most nightvigil.io/max-replicas, and only if the owner allows scale
     - expression: >-
         object.spec.template.spec.containers.size() == oldObject.spec.template.spec.containers.size()
         && object.spec.template.spec.containers.all(b, oldObject.spec.template.spec.containers.exists(a, a.name == b.name
-        {{- range $f := list "image" "command" "args" "env" "envFrom" "ports" "volumeMounts" "securityContext" "lifecycle" "livenessProbe" "readinessProbe" "startupProbe" "workingDir" "imagePullPolicy" }}
+        {{- range $f := list "command" "args" "env" "envFrom" "ports" "volumeMounts" "securityContext" "lifecycle" "livenessProbe" "readinessProbe" "startupProbe" "workingDir" "imagePullPolicy" }}
         && ({{ printf $same $f $f $f $f $f $f }})
         {{- end }}))
-      message: the agent may not change anything in a container except memory
+      message: the agent may not change anything in a container except memory and the image tag
+    - expression: >-
+        object.spec.template.spec.containers.all(b, oldObject.spec.template.spec.containers.exists(a, a.name == b.name
+        && (a.image == b.image || ('rollback' in variables.allow && {{ printf $repo "a.image" }} == {{ printf $repo "b.image" }}))))
+      message: the agent may change an image only to another tag of the same repository, and only if the owner allows rollback
+    - expression: >-
+        'memory' in variables.allow || object.spec.template.spec.containers.all(b,
+        oldObject.spec.template.spec.containers.exists(a, a.name == b.name && has(a.resources) == has(b.resources)
+        && (!has(a.resources) || a.resources == b.resources)))
+      message: the owner does not allow memory changes
     - expression: >-
         [oldObject.spec.template.spec].all(a, [object.spec.template.spec].all(b, true
         {{- range $f := list "initContainers" "volumes" "serviceAccountName" "automountServiceAccountToken" "hostNetwork" "hostPID" "hostIPC" "securityContext" "imagePullSecrets" "nodeSelector" "affinity" "tolerations" "nodeName" "runtimeClassName" "priorityClassName" }}

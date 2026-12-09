@@ -33,10 +33,10 @@ def test_v1_shrinking_memory_is_denied(k):
 
 
 def test_v1_free_text_is_not_an_action():
-    for bad in ("patch memory to 900Gi", "do NOT restart", "rollback"):
+    for bad in ("patch memory to 900Gi", "do NOT restart", "roll back everything"):
         with pytest.raises(ValidationError):
             Action(type=bad)
-    assert {a.value for a in ActionType} == {"restart", "set_memory", "escalate"}  # no fake rollback
+    assert {a.value for a in ActionType} == {"restart", "set_memory", "rollback", "scale", "escalate"}
 
 
 def test_v1_wrong_target_acts_only_on_the_alerting_deployment(make, k):
@@ -157,7 +157,7 @@ def test_names_are_validated(name):
 
 
 @pytest.mark.parametrize("upd,why", [({"paused": True}, "paused by its owner"),
-                                     ({"generation": 5}, "in progress"), ({"updated": 1}, "in progress")])
+                                     ({"generation": 5}, "caught up"), ({"updated": 1}, "in progress")])
 def test_owner_rollouts_are_left_alone(k, upd, why):
     snap = k.snapshot(T).model_copy(update=upd)
     d = check(settings(), Action(type=ActionType.RESTART, container="app"), snap, History(), paused=False)

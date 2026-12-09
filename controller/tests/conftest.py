@@ -6,7 +6,7 @@ from nightvigil.brain import Plan
 from nightvigil.config import Settings
 from nightvigil.engine import Engine
 from nightvigil.k8s import Ambiguous, Conflict
-from nightvigil.models import MI, Action, ActionType, Alert, AlertKind, Container, Snapshot, Target
+from nightvigil.models import MI, Action, ActionType, Alert, AlertKind, Container, Revision, Snapshot, Target
 from nightvigil.policy import cap_for
 from nightvigil.store import Store
 
@@ -40,6 +40,10 @@ class FakeCluster:
         self.on_snapshot = None
         self.snaps = 0
         self.replicas = 2
+        self.image = "shop:1.3"
+        # the revision before: only the image differs, rolled out 10 minutes ago
+        self.prev = Revision(number=4, images={"app": "shop:1.2"}, image_only=True, current_age_s=600)
+        self.autoscaled = False
 
     def paused(self):
         return self.off
@@ -65,7 +69,7 @@ class FakeCluster:
     def rollout_history(self, t):
         return {"revisions": [{"revision": 1}], "what_changed_in_latest_revision": []}
 
-    def snapshot(self, t):
+    def snapshot(self, t, full=False):
         self.snaps += 1
         if self.on_snapshot:
             self.on_snapshot(self)
@@ -73,11 +77,12 @@ class FakeCluster:
             self.restarts += 1
         up = 0 if self.stuck and self.writes else self.replicas
         return Snapshot(target=t, uid="u", resource_version=str(self.rv), annotations=dict(self.ann),
-                        containers=[Container(name="app", limit=self.limit, request=self.request)],
+                        containers=[Container(name="app", limit=self.limit, request=self.request, image=self.image)],
                         replicas=self.replicas, updated=self.replicas, available=up, total=self.replicas,
                         generation=self.gen, observed_generation=self.gen, pods=["p1", "p2"],
                         restarts=self.restarts, percent={} if self.no_metrics else {"app": self.pct},
-                        template_incident=self.stamp)
+                        template_incident=self.stamp, previous=self.prev if full else None,
+                        autoscaled=self.autoscaled if full else None)
 
     def _write(self, snap, what, inc, apply):
         e = self.fail.pop(0) if self.fail else None
@@ -98,6 +103,18 @@ class FakeCluster:
 
     def restart(self, snap, container, incident):
         self._write(snap, ("restart", str(snap.target)), incident, lambda: None)
+
+    def rollback(self, snap, images, incident):
+        def apply():
+            self.image = images["app"]
+        self._write(snap, ("rollback", str(snap.target), images["app"]), incident, apply)
+
+    def scale(self, snap, replicas, incident):
+        def apply():
+            self.replicas = replicas
+        before = self.stamp
+        self._write(snap, ("scale", str(snap.target), replicas), incident, apply)
+        self.stamp = before  # scaling leaves the pod template alone
 
     def set_memory(self, snap, container, limit, request, incident):
         def apply():
