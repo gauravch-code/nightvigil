@@ -24,7 +24,7 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-const enabled = "sre-agent.io/enabled"
+const enabled = "nightvigil.io/enabled"
 
 func sign(secret, ts string, body []byte) string {
 	h := hmac.New(sha256.New, []byte(secret))
@@ -172,9 +172,9 @@ func envInt(k string, def int) int {
 }
 
 func main() {
-	secret, namespaces := os.Getenv("SRE_ALERT_SECRET"), strings.Split(os.Getenv("SRE_NAMESPACES"), ",")
-	if len(secret) < 16 || os.Getenv("SRE_NAMESPACES") == "" {
-		log.Fatal("SRE_ALERT_SECRET (16+ characters) and SRE_NAMESPACES are required")
+	secret, namespaces := os.Getenv("NV_ALERT_SECRET"), strings.Split(os.Getenv("NV_NAMESPACES"), ",")
+	if len(secret) < 16 || os.Getenv("NV_NAMESPACES") == "" {
+		log.Fatal("NV_ALERT_SECRET (16+ characters) and NV_NAMESPACES are required")
 	}
 	rc, err := rest.InClusterConfig()
 	if err != nil {
@@ -185,10 +185,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	every := time.Duration(envInt("SRE_INTERVAL_S", 10)) * time.Second
-	d := NewDetector(Config{Threshold: float64(envInt("SRE_THRESHOLD", 85)), Sustained: envInt("SRE_SUSTAINED", 2),
-		OOMCount: envInt("SRE_OOM_COUNT", 2), OOMWindow: time.Duration(envInt("SRE_OOM_WINDOW_S", 600)) * time.Second})
-	out := sender{env("SRE_CONTROLLER_URL", "http://sre-agent-controller:8080"), secret,
+	every := time.Duration(envInt("NV_INTERVAL_S", 10)) * time.Second
+	d := NewDetector(Config{Threshold: float64(envInt("NV_THRESHOLD", 85)), Sustained: envInt("NV_SUSTAINED", 2),
+		OOMCount: envInt("NV_OOM_COUNT", 2), OOMWindow: time.Duration(envInt("NV_OOM_WINDOW_S", 600)) * time.Second})
+	out := sender{env("NV_CONTROLLER_URL", "http://nightvigil-controller:8080"), secret,
 		&http.Client{Timeout: 5 * time.Second}}
 	log.Printf("watching %v every %s", namespaces, every)
 	for {

@@ -1,4 +1,4 @@
-# SRE agent
+# Nightvigil
 
 [![ci](https://github.com/gauravch-code/Agentic-SRE-Pipeline/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gauravch-code/Agentic-SRE-Pipeline/actions/workflows/ci.yml)
 
@@ -26,7 +26,7 @@ and nothing is sent anywhere. Needs [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uvx --from "git+https://github.com/gauravch-code/Agentic-SRE-Pipeline#subdirectory=controller" \
-  sre-agent scan -n YOUR_NAMESPACE
+  nightvigil scan -n YOUR_NAMESPACE
 ```
 
 ## What it does
@@ -87,22 +87,22 @@ Needs Kubernetes 1.30+ and metrics-server. Works on Deployments you opt in. It s
 what it would do before it may do anything. Read [before you start](docs/PILOT.md#know-before-you-start) first.
 
 ```bash
-helm install sre-agent oci://ghcr.io/gauravch-code/charts/sre-agent --version 2.0.0 \
-  -n sre-agent --create-namespace --set namespaces={my-app}
-kubectl -n my-app annotate deployment/my-api sre-agent.io/enabled=true
-kubectl -n sre-agent exec deploy/sre-agent-controller -- sre-agent incidents
+helm install nightvigil oci://ghcr.io/gauravch-code/charts/nightvigil --version 2.0.0 \
+  -n nightvigil --create-namespace --set namespaces={my-app}
+kubectl -n my-app annotate deployment/my-api nightvigil.io/enabled=true
+kubectl -n nightvigil exec deploy/nightvigil-controller -- nightvigil incidents
 ```
 
 | Mode | What happens |
 |---|---|
 | `observe` | Records what it would have done |
-| `approve` | Asks, then acts on `sre-agent approve ID` |
+| `approve` | Asks, then acts on `nightvigil approve ID` |
 | `auto` | Acts inside the policy; memory raises still ask unless `autoMemory=true` |
 
-Stop it at any time: `kubectl -n sre-agent patch configmap sre-agent-control -p '{"data":{"paused":"true"}}'`
+Stop it at any time: `kubectl -n nightvigil patch configmap nightvigil-control -p '{"data":{"paused":"true"}}'`
 
-**Assistants:** `sre-agent-mcp` is a Model Context Protocol server (install with the `mcp` extra; set `SRE_URL` and
-`SRE_ADMIN_TOKEN`). It can list incidents and pause. It cannot approve, resume or act.
+**Assistants:** `nightvigil-mcp` is a Model Context Protocol server (install with the `mcp` extra; set `NV_URL` and
+`NV_ADMIN_TOKEN`). It can list incidents and pause. It cannot approve, resume or act.
 
 ## Develop
 

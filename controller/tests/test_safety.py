@@ -4,10 +4,10 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from sre_agent.config import Settings
-from sre_agent.models import Action, ActionType, Alert, AlertKind, Target, parse_bytes
-from sre_agent.planner import Plan
-from sre_agent.policy import History, candidates, check
+from nightvigil.config import Settings
+from nightvigil.models import Action, ActionType, Alert, AlertKind, Target, parse_bytes
+from nightvigil.planner import Plan
+from nightvigil.policy import History, candidates, check
 
 from .conftest import T, alert, mem, settings
 
@@ -58,7 +58,7 @@ def test_v1_prompt_injection_in_logs_cannot_widen_the_options(k):
 # --------------------------------------------------------------- policy
 @pytest.mark.parametrize("change,why", [
     (lambda k: k.ann.clear(), "opted in"),
-    (lambda k: k.ann.update({"sre-agent.io/enabled": "True"}), "opted in"),
+    (lambda k: k.ann.update({"nightvigil.io/enabled": "True"}), "opted in"),
     (lambda k: setattr(k, "replicas", 0), "scaled to zero"),
 ])
 def test_owner_state_blocks_every_write(k, change, why):
@@ -69,15 +69,15 @@ def test_owner_state_blocks_every_write(k, change, why):
 
 
 def test_owner_may_lower_the_cap_but_never_raise_it(k):
-    k.ann["sre-agent.io/max-memory"] = "120Mi"
+    k.ann["nightvigil.io/max-memory"] = "120Mi"
     assert check(settings(), mem(150), k.snapshot(T), History(), paused=False).verdict == "deny"
-    k.ann["sre-agent.io/max-memory"] = "64Gi"
+    k.ann["nightvigil.io/max-memory"] = "64Gi"
     k.limit = "2Gi"
     assert check(settings(), mem(2100), k.snapshot(T), History(), paused=False).verdict == "deny"
 
 
 def test_unreadable_owner_cap_fails_closed(k):
-    k.ann["sre-agent.io/max-memory"] = "lots"
+    k.ann["nightvigil.io/max-memory"] = "lots"
     assert check(settings(), mem(150), k.snapshot(T), History(), paused=False).verdict == "deny"
     assert [c.type for c in candidates(settings(), alert(AlertKind.OOM_KILLED), k.snapshot(T), History())] == \
         [ActionType.ESCALATE]
@@ -117,12 +117,12 @@ def test_defaults_are_the_safe_ones():
 
 
 @pytest.mark.parametrize("env", [
-    {"SRE_NAMESPACES": "kube-system"}, {"SRE_NAMESPACES": ""}, {"SRE_NAMESPACES": "sre-agent"},
-    {"SRE_ALERT_SECRET": "short"}, {"SRE_ADMIN_TOKEN": ""}, {"SRE_MAX_FACTOR": "10"}, {"SRE_MEMORY_CAP": "big"},
-    {"SRE_MODE": "yolo"},
+    {"NV_NAMESPACES": "kube-system"}, {"NV_NAMESPACES": ""}, {"NV_NAMESPACES": "nightvigil"},
+    {"NV_ALERT_SECRET": "short"}, {"NV_ADMIN_TOKEN": ""}, {"NV_MAX_FACTOR": "10"}, {"NV_MEMORY_CAP": "big"},
+    {"NV_MODE": "yolo"},
 ])
 def test_unsafe_configuration_refuses_to_start(env):
-    ok = {"SRE_NAMESPACES": "shop", "SRE_ALERT_SECRET": "s" * 16, "SRE_ADMIN_TOKEN": "t" * 16}
+    ok = {"NV_NAMESPACES": "shop", "NV_ALERT_SECRET": "s" * 16, "NV_ADMIN_TOKEN": "t" * 16}
     Settings.from_env(ok)
     with pytest.raises(ValueError):
         Settings.from_env({**ok, **env})

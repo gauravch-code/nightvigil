@@ -7,10 +7,10 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from sre_agent.api import create_app, sign
-from sre_agent.models import AlertKind
-from sre_agent.planner import OpenAIPlanner, redact
-from sre_agent.policy import History, candidates
+from nightvigil.api import create_app, sign
+from nightvigil.models import AlertKind
+from nightvigil.planner import OpenAIPlanner, redact
+from nightvigil.policy import History, candidates
 
 from .conftest import T, alert, settings
 
@@ -57,7 +57,7 @@ def test_everything_else_needs_the_admin_token(api):
 
 def test_pause_resume_and_metrics(api, make, store):
     assert api.post("/v1/pause", json={"why": "deploy"}, headers=ADMIN).json() == {"paused": True}
-    assert "sre_agent_paused 1" in api.get("/metrics").text
+    assert "nightvigil_paused 1" in api.get("/metrics").text
     assert api.post("/v1/resume", json={}, headers=ADMIN).json() == {"paused": False}
     assert api.get("/v1/audit/verify", headers=ADMIN).json()["intact"] is True
 
@@ -122,5 +122,5 @@ def test_mcp_server_offers_no_way_to_act_or_approve():
     pytest.importorskip("mcp.server.mcpserver")
     import asyncio
 
-    from sre_agent.mcp_server import mcp
+    from nightvigil.mcp_server import mcp
     assert {t.name for t in asyncio.run(mcp.list_tools())} == {"list_incidents", "get_incident", "pause"}

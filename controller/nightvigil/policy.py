@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from .config import Settings
 from .models import MI, Action, ActionType, Alert, AlertKind, Decision, Snapshot, parse_bytes, to_mi
 
-ENABLED = "sre-agent.io/enabled"
-MAX_MEMORY = "sre-agent.io/max-memory"
+ENABLED = "nightvigil.io/enabled"
+MAX_MEMORY = "nightvigil.io/max-memory"
 
 
 @dataclass

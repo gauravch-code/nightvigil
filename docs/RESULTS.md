@@ -29,10 +29,10 @@
 
 ```bash
 bash lab/up.sh
-helm --kubeconfig lab/kubeconfig upgrade --install sre-agent charts/sre-agent -n sre-agent --create-namespace \
+helm --kubeconfig lab/kubeconfig upgrade --install nightvigil charts/nightvigil -n nightvigil --create-namespace \
   --set namespaces={shop} --set mode=auto --set autoMemory=true --set images.pullPolicy=Never \
-  --set images.controller=sre-agent-controller:dev --set images.detector=sre-agent-detector:dev \
-  --set-string extraEnv.SRE_GLOBAL_HOUR=1000
+  --set images.controller=nightvigil-controller:dev --set images.detector=nightvigil-detector:dev \
+  --set-string extraEnv.NV_GLOBAL_HOUR=1000
 python lab/bench.py --reps 5 --minutes 10
 ```
 

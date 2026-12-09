@@ -6,16 +6,16 @@ of memory. A home lab counts. You can stop at any step.
 ## Days 1–14: it only watches
 
 ```bash
-helm install sre-agent oci://ghcr.io/gauravch-code/charts/sre-agent --version 2.0.0 \
-  -n sre-agent --create-namespace --set namespaces={my-app}
-kubectl -n my-app annotate deployment/my-api sre-agent.io/enabled=true
+helm install nightvigil oci://ghcr.io/gauravch-code/charts/nightvigil --version 2.0.0 \
+  -n nightvigil --create-namespace --set namespaces={my-app}
+kubectl -n my-app annotate deployment/my-api nightvigil.io/enabled=true
 ```
 
 In `observe` mode (the default) its service account is not allowed to change Deployments at all. It records what
 it would have done. Read it with:
 
 ```bash
-kubectl -n sre-agent exec deploy/sre-agent-controller -- sre-agent incidents
+kubectl -n nightvigil exec deploy/nightvigil-controller -- nightvigil incidents
 ```
 
 For each entry, note whether you agree. That agreement rate is the number that matters most.
@@ -23,9 +23,9 @@ For each entry, note whether you agree. That agreement rate is the number that m
 ## Days 15–30: it asks first
 
 ```bash
-helm upgrade sre-agent oci://ghcr.io/gauravch-code/charts/sre-agent --version 2.0.0 \
-  -n sre-agent --reuse-values --set mode=approve
-kubectl -n sre-agent exec deploy/sre-agent-controller -- sre-agent approve INCIDENT_ID
+helm upgrade nightvigil oci://ghcr.io/gauravch-code/charts/nightvigil --version 2.0.0 \
+  -n nightvigil --reuse-values --set mode=approve
+kubectl -n nightvigil exec deploy/nightvigil-controller -- nightvigil approve INCIDENT_ID
 ```
 
 Only go to `auto` if you agreed with nearly everything so far.
@@ -33,9 +33,9 @@ Only go to `auto` if you agreed with nearly everything so far.
 ## Off switches
 
 ```bash
-kubectl -n sre-agent patch configmap sre-agent-control -p '{"data":{"paused":"true"}}'  # stop now
-kubectl -n my-app annotate deployment/my-api sre-agent.io/enabled-                        # one Deployment
-helm -n sre-agent uninstall sre-agent                                                     # everything
+kubectl -n nightvigil patch configmap nightvigil-control -p '{"data":{"paused":"true"}}'  # stop now
+kubectl -n my-app annotate deployment/my-api nightvigil.io/enabled-                        # one Deployment
+helm -n nightvigil uninstall nightvigil                                                     # everything
 ```
 
 ## What you send back
@@ -43,7 +43,7 @@ helm -n sre-agent uninstall sre-agent                                           
 Counts and times only, no names and no logs:
 
 ```bash
-kubectl -n sre-agent exec deploy/sre-agent-controller -- python -m sre_agent.pilot_report
+kubectl -n nightvigil exec deploy/nightvigil-controller -- python -m nightvigil.pilot_report
 ```
 
 Paste it into a [pilot report](../../issues/new?template=pilot.yml). Nothing is sent automatically; there is no

@@ -5,7 +5,7 @@
 # up to the cap. The listed parts of the Deployment have to stay exactly as they were.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
-metadata: {name: sre-agent-{{ .Release.Namespace }}}
+metadata: {name: nightvigil-{{ .Release.Namespace }}}
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -13,11 +13,11 @@ spec:
       - {apiGroups: [apps], apiVersions: [v1], operations: [UPDATE], resources: [deployments]}
   matchConditions:
     - name: only-the-agent
-      expression: request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:sre-agent-controller"
+      expression: request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:nightvigil-controller"
   validations:
     - expression: >-
-        has(oldObject.metadata.annotations) && 'sre-agent.io/enabled' in oldObject.metadata.annotations
-        && oldObject.metadata.annotations['sre-agent.io/enabled'] == 'true'
+        has(oldObject.metadata.annotations) && 'nightvigil.io/enabled' in oldObject.metadata.annotations
+        && oldObject.metadata.annotations['nightvigil.io/enabled'] == 'true'
       message: deployment has not opted in
     - expression: >-
         has(object.metadata.annotations) && object.metadata.annotations == oldObject.metadata.annotations
@@ -58,8 +58,8 @@ spec:
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
-metadata: {name: sre-agent-{{ .Release.Namespace }}}
+metadata: {name: nightvigil-{{ .Release.Namespace }}}
 spec:
-  policyName: sre-agent-{{ .Release.Namespace }}
+  policyName: nightvigil-{{ .Release.Namespace }}
   validationActions: [Deny]
 {{- end }}

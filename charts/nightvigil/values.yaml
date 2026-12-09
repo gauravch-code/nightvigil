@@ -1,5 +1,5 @@
 # Namespaces the agent may look at. Deployments inside still have to opt in with the annotation
-# sre-agent.io/enabled: "true"
+# nightvigil.io/enabled: "true"
 namespaces: []
 
 # observe = record what it would do (start here) | approve = ask a person | auto = act within policy
@@ -16,8 +16,8 @@ openaiSecret: ""
 llmSendLogs: false
 
 images:
-  controller: ghcr.io/gauravch-code/sre-agent-controller:2.0.0
-  detector: ghcr.io/gauravch-code/sre-agent-detector:2.0.0
+  controller: ghcr.io/gauravch-code/nightvigil-controller:2.0.0
+  detector: ghcr.io/gauravch-code/nightvigil-detector:2.0.0
   pullPolicy: IfNotPresent
 
 persistence:
@@ -27,5 +27,5 @@ persistence:
 # Make the Kubernetes API server itself reject anything but memory and annotation changes from this agent.
 admissionPolicy: true
 
-extraEnv: {}             # e.g. SRE_SOAK_S: "30"
+extraEnv: {}             # e.g. NV_SOAK_S: "30"
 detectorEnv: {}

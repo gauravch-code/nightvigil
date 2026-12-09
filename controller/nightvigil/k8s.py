@@ -10,8 +10,8 @@ from typing import Protocol
 
 from .models import Container, Snapshot, Target, parse_bytes
 
-STAMP = "sre-agent.io/incident"
-RESTARTED = "sre-agent.io/restarted-at"
+STAMP = "nightvigil.io/incident"
+RESTARTED = "nightvigil.io/restarted-at"
 
 
 class Conflict(Exception):
@@ -35,7 +35,7 @@ class Cluster(Protocol):
 
 
 class KubeCluster:
-    def __init__(self, own_namespace: str, control: str = "sre-agent-control", timeout: float = 10.0):
+    def __init__(self, own_namespace: str, control: str = "nightvigil-control", timeout: float = 10.0):
         from kubernetes import client, config
 
         try:
@@ -128,7 +128,7 @@ class KubeCluster:
         body = {"metadata": {"resourceVersion": snap.resource_version, "uid": snap.uid}, "spec": spec}
         try:
             self.apps.patch_namespaced_deployment(snap.target.deployment, snap.target.namespace, body,
-                                                  field_manager="sre-agent", _request_timeout=self.timeout)
+                                                  field_manager="nightvigil", _request_timeout=self.timeout)
         except self.ApiException as e:
             if e.status == 409:
                 raise Conflict(str(e.reason)) from e

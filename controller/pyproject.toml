@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sre-agent-controller"
+name = "nightvigil"
 version = "2.0.0"
 description = "Guarded Kubernetes memory remediation: policy in code, verified outcomes, automatic undo"
 requires-python = ">=3.11"
@@ -14,11 +14,11 @@ mcp = ["mcp>=2,<3"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
-sre-agent = "sre_agent.cli:main"
-sre-agent-mcp = "sre_agent.mcp_server:main"
+nightvigil = "nightvigil.cli:main"
+nightvigil-mcp = "nightvigil.mcp_server:main"
 
 [tool.setuptools]
-packages = ["sre_agent"]
+packages = ["nightvigil"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

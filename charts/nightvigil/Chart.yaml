@@ -1,5 +1,5 @@
 apiVersion: v2
-name: sre-agent
+name: nightvigil
 description: Guarded memory remediation for opted-in Deployments
 type: application
 version: 2.0.0

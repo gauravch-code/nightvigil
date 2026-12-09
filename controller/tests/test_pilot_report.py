@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import json
 
-from sre_agent.models import AlertKind
-from sre_agent.pilot_report import report
+from nightvigil.models import AlertKind
+from nightvigil.pilot_report import report
 
 from .conftest import alert
 

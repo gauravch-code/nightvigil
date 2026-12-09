@@ -1,6 +1,6 @@
-"""sre-agent scan -n NAMESPACE   read-only check, installs nothing
+"""nightvigil scan -n NAMESPACE   read-only check, installs nothing
 
-sre-agent serve | incidents | show ID | approve ID | reject ID | pause | resume | verify-audit
+nightvigil serve | incidents | show ID | approve ID | reject ID | pause | resume | verify-audit
 """
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ class ApiError(RuntimeError):
 
 
 def call(method: str, path: str, body: dict | None = None):
-    url = os.environ.get("SRE_URL", "http://localhost:8080")
-    tok = os.environ.get("SRE_ADMIN_TOKEN", "")
+    url = os.environ.get("NV_URL", "http://localhost:8080")
+    tok = os.environ.get("NV_ADMIN_TOKEN", "")
     r = httpx.request(method, url + path, json=body, headers={"Authorization": f"Bearer {tok}"}, timeout=15)
     if r.status_code >= 400:
         raise ApiError(f"{r.status_code} {r.text[:300]}")
@@ -31,11 +31,11 @@ def main(argv: list[str] | None = None) -> None:
     try:
         _main(argv)
     except (ApiError, httpx.HTTPError, OSError) as e:
-        sys.exit(f"sre-agent: {e}")
+        sys.exit(f"nightvigil: {e}")
 
 
 def _main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="sre-agent", description=__doc__)
+    p = argparse.ArgumentParser(prog="nightvigil", description=__doc__)
     p.add_argument("cmd", choices=["scan", "serve", "incidents", "show", "approve", "reject", "pause", "resume",
                                    "verify-audit"])
     p.add_argument("id", nargs="?")
@@ -56,7 +56,7 @@ def _main(argv: list[str] | None = None) -> None:
     if a.cmd == "serve":
         import uvicorn
 
-        uvicorn.run("sre_agent.api:build", factory=True, host="0.0.0.0", port=8080, log_level="warning")
+        uvicorn.run("nightvigil.api:build", factory=True, host="0.0.0.0", port=8080, log_level="warning")
         return
     try:
         who = getpass.getuser()

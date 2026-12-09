@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from sre_agent.config import Settings
-from sre_agent.engine import Engine
-from sre_agent.k8s import Ambiguous, Conflict
-from sre_agent.models import Action, ActionType, Alert, AlertKind, Container, Snapshot, Target
-from sre_agent.store import Store
+from nightvigil.config import Settings
+from nightvigil.engine import Engine
+from nightvigil.k8s import Ambiguous, Conflict
+from nightvigil.models import Action, ActionType, Alert, AlertKind, Container, Snapshot, Target
+from nightvigil.store import Store
 
 T = Target(namespace="shop", deployment="api")
 
@@ -27,7 +27,7 @@ class FakeCluster:
 
     def __init__(self, limit="100Mi", request="50Mi", percent=40.0):
         self.limit, self.request, self.pct = limit, request, percent
-        self.ann = {"sre-agent.io/enabled": "true"}
+        self.ann = {"nightvigil.io/enabled": "true"}
         self.rv, self.gen, self.restarts, self.stamp = 1, 1, 0, None
         self.writes: list[tuple] = []
         self.off = False
@@ -99,7 +99,7 @@ def k():
 
 @pytest.fixture
 def store(tmp_path, monkeypatch, clock):
-    import sre_agent.store as m
+    import nightvigil.store as m
 
     class T_:
         time = staticmethod(clock)

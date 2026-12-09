@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from sre_agent.scan import judge, total
+from nightvigil.scan import judge, total
 
 from .conftest import T, settings
 

@@ -87,10 +87,10 @@ def run(namespaces: list[str], threshold: float, cap: str) -> None:
     try:
         seen, found, notes = scan(KubeCluster("unused"), s, namespaces)
     except ApiException as e:
-        raise SystemExit(f"sre-agent: the cluster said {e.status} {e.reason}; scan needs get/list on deployments "
+        raise SystemExit(f"nightvigil: the cluster said {e.status} {e.reason}; scan needs get/list on deployments "
                          "and pods") from None
     except Exception as e:
-        raise SystemExit(f"sre-agent: cannot reach the cluster ({type(e).__name__}); check your kubeconfig") from None
+        raise SystemExit(f"nightvigil: cannot reach the cluster ({type(e).__name__}); check your kubeconfig") from None
     for f in found:
         pct = "-" if f.percent is None else f"{f.percent:.0f}%"
         print(f"{f.target} / {f.container}\n    {f.problem}  (limit {f.limit or 'none'}, now {pct}, "

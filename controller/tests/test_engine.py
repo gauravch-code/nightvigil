@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from sre_agent.k8s import Ambiguous, Conflict, Refused
-from sre_agent.models import AlertKind, Status
+from nightvigil.k8s import Ambiguous, Conflict, Refused
+from nightvigil.models import AlertKind, Status
 
 from .conftest import T, alert
 

@@ -37,7 +37,7 @@ def create_app(s: Settings, engine: Engine, store: Store) -> FastAPI:
             try:
                 engine.expire()
             except Exception:
-                logging.getLogger("sre_agent").exception("janitor")
+                logging.getLogger("nightvigil").exception("janitor")
 
     @asynccontextmanager
     async def life(_: FastAPI):
@@ -45,7 +45,7 @@ def create_app(s: Settings, engine: Engine, store: Store) -> FastAPI:
         yield
         stop.set()
 
-    app = FastAPI(title="sre-agent", lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="nightvigil", lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
     seen: dict[str, float] = {}
     seen_lock = threading.Lock()
 
@@ -121,10 +121,10 @@ def create_app(s: Settings, engine: Engine, store: Store) -> FastAPI:
     @app.get("/metrics", response_class=PlainTextResponse)
     def metrics():
         rows = store.list(10000)
-        out = ["# TYPE sre_agent_incidents gauge"]
-        out += [f'sre_agent_incidents{{status="{st.value}"}} {sum(r["status"] == st.value for r in rows)}'
+        out = ["# TYPE nightvigil_incidents gauge"]
+        out += [f'nightvigil_incidents{{status="{st.value}"}} {sum(r["status"] == st.value for r in rows)}'
                 for st in Status]
-        out += ["# TYPE sre_agent_paused gauge", f"sre_agent_paused {int(engine.paused())}"]
+        out += ["# TYPE nightvigil_paused gauge", f"nightvigil_paused {int(engine.paused())}"]
         return "\n".join(out) + "\n"
 
     return app

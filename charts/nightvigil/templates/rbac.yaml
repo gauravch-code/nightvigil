@@ -1,0 +1,53 @@
+{{- include "nv.check" . -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: nightvigil-detector}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: nightvigil-controller}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: nightvigil-controller}
+rules:
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [nightvigil-control], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: nightvigil-controller}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: nightvigil-controller}
+subjects: [{kind: ServiceAccount, name: nightvigil-controller, namespace: {{ .Release.Namespace }}}]
+{{- range .Values.namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: nightvigil-detector, namespace: {{ . }}}
+rules:
+  - {apiGroups: [apps], resources: [deployments], verbs: [list]}
+  - {apiGroups: [""], resources: [pods], verbs: [list]}
+  - {apiGroups: [metrics.k8s.io], resources: [pods], verbs: [list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: nightvigil-detector, namespace: {{ . }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: nightvigil-detector}
+subjects: [{kind: ServiceAccount, name: nightvigil-detector, namespace: {{ $.Release.Namespace }}}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: nightvigil-controller, namespace: {{ . }}}
+rules:
+  - {apiGroups: [apps], resources: [deployments], verbs: [get{{ if ne $.Values.mode "observe" }}, patch{{ end }}]}
+  - {apiGroups: [""], resources: [pods], verbs: [list]}
+  - {apiGroups: [metrics.k8s.io], resources: [pods], verbs: [list]}
+  {{- if $.Values.llmSendLogs }}
+  - {apiGroups: [""], resources: [pods/log], verbs: [get]}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: nightvigil-controller, namespace: {{ . }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: nightvigil-controller}
+subjects: [{kind: ServiceAccount, name: nightvigil-controller, namespace: {{ $.Release.Namespace }}}]
+{{- end }}

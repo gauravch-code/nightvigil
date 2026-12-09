@@ -13,10 +13,10 @@ class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["observe", "approve", "auto"] = "observe"
     namespaces: list[str] = Field(min_length=1)
-    own_namespace: str = "sre-agent"
+    own_namespace: str = "nightvigil"
     alert_secret: str = Field(min_length=16)
     admin_token: str = Field(min_length=16)
-    db_path: str = "/data/sre-agent.db"
+    db_path: str = "/data/nightvigil.db"
     memory_cap: int = 2 * 2**30          # no container is ever raised above this
     max_factor: float = Field(default=2.0, gt=1.0, le=2.0)
     auto_memory: bool = False            # in auto mode, memory changes still need approval by default
@@ -48,7 +48,7 @@ class Settings(BaseModel):
         e = dict(os.environ if env is None else env)
         kw: dict = {}
         for f in cls.model_fields:
-            v = e.get(f"SRE_{f.upper()}")
+            v = e.get(f"NV_{f.upper()}")
             if v is None or v == "":
                 continue
             if f == "namespaces":

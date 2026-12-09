@@ -17,7 +17,7 @@ from .planner import RulesPlanner
 from .policy import History, candidates, check
 from .store import Store
 
-log = logging.getLogger("sre_agent")
+log = logging.getLogger("nightvigil")
 
 
 class Engine:

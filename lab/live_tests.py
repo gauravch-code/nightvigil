@@ -18,26 +18,26 @@ def ok(cond: bool, what: str, detail: str = "") -> None:
 
 
 def helm(*sets: str) -> None:
-    a = ["helm", "--kubeconfig", KC, "upgrade", "--install", "sre-agent", str(ROOT.parent / "charts/sre-agent"), "-n",
-         "sre-agent", "--create-namespace", "--wait", "--timeout", "150s", "--set", "namespaces={shop}",
-         "--set", "images.controller=sre-agent-controller:dev", "--set", "images.detector=sre-agent-detector:dev",
-         "--set", "images.pullPolicy=Never", "--set-string", "extraEnv.SRE_GLOBAL_HOUR=1000"]
+    a = ["helm", "--kubeconfig", KC, "upgrade", "--install", "nightvigil", str(ROOT.parent / "charts/nightvigil"), "-n",
+         "nightvigil", "--create-namespace", "--wait", "--timeout", "150s", "--set", "namespaces={shop}",
+         "--set", "images.controller=nightvigil-controller:dev", "--set", "images.detector=nightvigil-detector:dev",
+         "--set", "images.pullPolicy=Never", "--set-string", "extraEnv.NV_GLOBAL_HOUR=1000"]
     for s in sets:
         a += ["--set", s]
     r = subprocess.run(a, capture_output=True, text=True)
     if r.returncode:
         raise RuntimeError(r.stderr)
-    kubectl("-n", "sre-agent", "rollout", "status", "deploy/sre-agent-controller", "--timeout=90s")
+    kubectl("-n", "nightvigil", "rollout", "status", "deploy/nightvigil-controller", "--timeout=90s")
 
 
 def agent(*args: str) -> str:
-    return kubectl("-n", "sre-agent", "exec", "deploy/sre-agent-controller", "--", "sre-agent", *args, check=False)
+    return kubectl("-n", "nightvigil", "exec", "deploy/nightvigil-controller", "--", "nightvigil", *args, check=False)
 
 
 def incidents(name: str) -> list[dict]:
     code = ("import os,urllib.request as u;print(u.urlopen(u.Request('http://localhost:8080/v1/incidents?limit=500',"
-            "headers={'Authorization':'Bearer '+os.environ['SRE_ADMIN_TOKEN']})).read().decode())")
-    out = kubectl("-n", "sre-agent", "exec", "deploy/sre-agent-controller", "--", "python", "-c", code, check=False)
+            "headers={'Authorization':'Bearer '+os.environ['NV_ADMIN_TOKEN']})).read().decode())")
+    out = kubectl("-n", "nightvigil", "exec", "deploy/nightvigil-controller", "--", "python", "-c", code, check=False)
     try:
         return [i for i in json.loads(out) if i["dep"] == name]
     except ValueError:
@@ -70,7 +70,7 @@ def limit(name: str) -> str:
 
 
 def switch(paused: str) -> None:
-    kubectl("-n", "sre-agent", "patch", "cm", "sre-agent-control", "-p", json.dumps({"data": {"paused": paused}}))
+    kubectl("-n", "nightvigil", "patch", "cm", "nightvigil-control", "-p", json.dumps({"data": {"paused": paused}}))
 
 
 def main() -> None:
@@ -79,7 +79,7 @@ def main() -> None:
     tag = str(int(time.time()))[-5:]
 
     helm("mode=observe")
-    sa = "--as=system:serviceaccount:sre-agent:sre-agent-controller"
+    sa = "--as=system:serviceaccount:nightvigil:nightvigil-controller"
     can = subprocess.run(["kubectl", "--kubeconfig", KC, "-n", "shop", "auth", "can-i", "patch", "deployments", sa],
                          capture_output=True, text=True).stdout.strip()
     ok(can == "no", "watch-only: Kubernetes refuses it permission to change anything", f"(can-i patch: {can})")
@@ -103,10 +103,10 @@ def main() -> None:
     n = deploy(f"paused-{tag}")
     i = wait(n, {"denied"})
     ok(i and generation(n) == 1 and "kill switch" in i["detail"], "off switch on: no change")
-    kubectl("-n", "sre-agent", "delete", "cm", "sre-agent-control")
+    kubectl("-n", "nightvigil", "delete", "cm", "nightvigil-control")
     time.sleep(62)
     ok(generation(n) == 1, "off switch missing: still no change")
-    kubectl("-n", "sre-agent", "create", "cm", "sre-agent-control", "--from-literal=paused=false")
+    kubectl("-n", "nightvigil", "create", "cm", "nightvigil-control", "--from-literal=paused=false")
     i = wait(n, {"executing", "verifying", "resolved"}, 150)
     ok(i is not None, "off switch released: acts again", i["status"] if i else "")
     if i:
@@ -114,14 +114,14 @@ def main() -> None:
         n2 = deploy(f"paused2-{tag}")
         wait(n2, {"denied"})
         ok(generation(n2) == 1, "off switch works while another fix is being checked")
-    kubectl("-n", "sre-agent", "delete", "cm", "sre-agent-control")  # give it back to helm
+    kubectl("-n", "nightvigil", "delete", "cm", "nightvigil-control")  # give it back to helm
     helm("mode=auto", "autoMemory=true", "paused=false")
 
     n = deploy(f"crash-{tag}")
     i = wait(n, {"executing", "verifying"})
     g = generation(n)
-    kubectl("-n", "sre-agent", "delete", "pod", "-l", "app=sre-agent-controller", "--grace-period=0", "--force")
-    kubectl("-n", "sre-agent", "rollout", "status", "deploy/sre-agent-controller", "--timeout=90s")
+    kubectl("-n", "nightvigil", "delete", "pod", "-l", "app=nightvigil-controller", "--grace-period=0", "--force")
+    kubectl("-n", "nightvigil", "rollout", "status", "deploy/nightvigil-controller", "--timeout=90s")
     j = wait(n, {"unknown"}, 60)
     time.sleep(75)
     ok(i and j and generation(n) == g, "killed mid-action: says 'unknown' and never repeats the change",
@@ -129,17 +129,17 @@ def main() -> None:
     ok('"intact": true' in agent("verify-audit").replace("'", '"').replace("True", "true"),
        "audit log intact after the crash")
 
-    probe = ("import urllib.request as u\ntry:\n print(u.urlopen('http://sre-agent-controller.sre-agent:8080/healthz',"
+    probe = ("import urllib.request as u\ntry:\n print(u.urlopen('http://nightvigil-controller.nightvigil:8080/healthz',"
              "timeout=4).status)\nexcept Exception as e: print('blocked', type(e).__name__)")
-    out = kubectl("-n", "shop", "run", f"probe-{tag}", "--image=sre-lab-app:dev", "--image-pull-policy=Never",
+    out = kubectl("-n", "shop", "run", f"probe-{tag}", "--image=nv-lab-app:dev", "--image-pull-policy=Never",
                   "--restart=Never", "--rm", "-i", "--quiet", "--command", "--", "python", "-c", probe, check=False)
     ok("blocked" in out, "other pods cannot reach the controller", out.strip()[-40:])
 
-    kubectl("-n", "sre-agent", "scale", "deploy/sre-agent-controller", "--replicas=0")
+    kubectl("-n", "nightvigil", "scale", "deploy/nightvigil-controller", "--replicas=0")
     n = deploy(f"down-{tag}")
     time.sleep(40)
     ok(generation(n) == 1, "controller down: nothing changes")
-    kubectl("-n", "sre-agent", "scale", "deploy/sre-agent-controller", "--replicas=1")
+    kubectl("-n", "nightvigil", "scale", "deploy/nightvigil-controller", "--replicas=1")
     i = wait(n, {"resolved"}, 260)
     ok(i is not None, "controller back: picks the problem up again", i["detail"] if i else "")
 

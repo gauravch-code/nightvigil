@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-KC = os.environ.get("SRE_LAB_KUBECONFIG", str(ROOT / "kubeconfig"))
+KC = os.environ.get("NV_LAB_KUBECONFIG", str(ROOT / "kubeconfig"))
 # name -> (env, memory limit, should anything be done?)
 SCENARIOS = {
     "undersized": ({"BASE_MB": "70"}, "64Mi", True),      # needs more than its limit; more memory fixes it
@@ -38,10 +38,10 @@ def kubectl(*a: str, stdin: str | None = None, check: bool = True) -> str:
 def manifest(name: str, env: dict, limit: str, agent: bool) -> list[dict]:
     lab = {"app": name}
     dep = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {
-        "name": name, "labels": {"bench": "1"}, "annotations": {"sre-agent.io/enabled": str(agent).lower()}},
+        "name": name, "labels": {"bench": "1"}, "annotations": {"nightvigil.io/enabled": str(agent).lower()}},
         "spec": {"replicas": 1, "selector": {"matchLabels": lab}, "template": {"metadata": {"labels": lab}, "spec": {
             "terminationGracePeriodSeconds": 2, "containers": [{
-                "name": "app", "image": "sre-lab-app:dev", "imagePullPolicy": "Never",
+                "name": "app", "image": "nv-lab-app:dev", "imagePullPolicy": "Never",
                 "env": [{"name": k, "value": v} for k, v in env.items()],
                 "readinessProbe": {"httpGet": {"path": "/", "port": 8000}, "periodSeconds": 2},
                 "resources": {"requests": {"memory": "32Mi", "cpu": "10m"}, "limits": {"memory": limit}}}]}}}}
@@ -66,8 +66,8 @@ time.sleep(1e6)
 
 def api() -> list[dict]:
     code = ("import os,urllib.request as u;print(u.urlopen(u.Request('http://localhost:8080/v1/incidents?limit=500',"
-            "headers={'Authorization':'Bearer '+os.environ['SRE_ADMIN_TOKEN']})).read().decode())")
-    return json.loads(kubectl("-n", "sre-agent", "exec", "deploy/sre-agent-controller", "--", "python", "-c", code))
+            "headers={'Authorization':'Bearer '+os.environ['NV_ADMIN_TOKEN']})).read().decode())")
+    return json.loads(kubectl("-n", "nightvigil", "exec", "deploy/nightvigil-controller", "--", "python", "-c", code))
 
 
 def one(rep: int, minutes: float) -> list[dict]:
@@ -78,7 +78,7 @@ def one(rep: int, minutes: float) -> list[dict]:
     objs = [o for n, (s, arm) in names.items() for o in manifest(n, *SCENARIOS[s][:2], arm == "agent")]
     start = time.time()
     kubectl("-n", "shop", "apply", "-f", "-", stdin=json.dumps({"apiVersion": "v1", "kind": "List", "items": objs}))
-    kubectl("-n", "shop", "run", "prober", "--image=sre-lab-app:dev", "--image-pull-policy=Never", "--restart=Never",
+    kubectl("-n", "shop", "run", "prober", "--image=nv-lab-app:dev", "--image-pull-policy=Never", "--restart=Never",
             "--command", "--", "python", "-u", "-c", PROBER, *names)
     time.sleep(minutes * 60)
     log = kubectl("-n", "shop", "logs", "prober", "--tail=-1")

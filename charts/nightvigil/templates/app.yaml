@@ -1,7 +1,7 @@
-{{- $old := lookup "v1" "Secret" .Release.Namespace "sre-agent" }}
+{{- $old := lookup "v1" "Secret" .Release.Namespace "nightvigil" }}
 apiVersion: v1
 kind: Secret
-metadata: {name: sre-agent}
+metadata: {name: nightvigil}
 type: Opaque
 data:
   # generated once, kept on upgrade
@@ -11,20 +11,20 @@ data:
 # Kill switch: set data.paused to anything but "false". A missing or unreadable ConfigMap also means paused.
 apiVersion: v1
 kind: ConfigMap
-metadata: {name: sre-agent-control}
+metadata: {name: nightvigil-control}
 data: {paused: {{ .Values.paused | quote }}}
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: sre-agent-controller}
+metadata: {name: nightvigil-controller}
 spec:
-  selector: {app: sre-agent-controller}
+  selector: {app: nightvigil-controller}
   ports: [{name: http, port: 8080}]
 {{- if .Values.persistence.enabled }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: sre-agent-data}
+metadata: {name: nightvigil-data}
 spec:
   accessModes: [ReadWriteOnce]
   resources: {requests: {storage: {{ .Values.persistence.size }}}}
@@ -32,33 +32,33 @@ spec:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: sre-agent-controller}
+metadata: {name: nightvigil-controller}
 spec:
   replicas: 1
   strategy: {type: Recreate}   # two controllers must never act at once
-  selector: {matchLabels: {app: sre-agent-controller}}
+  selector: {matchLabels: {app: nightvigil-controller}}
   template:
-    metadata: {labels: {app: sre-agent-controller}}
+    metadata: {labels: {app: nightvigil-controller}}
     spec:
-      serviceAccountName: sre-agent-controller
-      {{- include "sre.pod" . | nindent 6 }}
+      serviceAccountName: nightvigil-controller
+      {{- include "nv.pod" . | nindent 6 }}
       containers:
         - name: controller
           image: {{ .Values.images.controller }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
-          {{- include "sre.ctr" . | nindent 10 }}
+          {{- include "nv.ctr" . | nindent 10 }}
           ports: [{containerPort: 8080}]
           env:
-            - {name: SRE_MODE, value: {{ .Values.mode | quote }}}
-            - {name: SRE_NAMESPACES, value: {{ join "," .Values.namespaces | quote }}}
-            - {name: SRE_OWN_NAMESPACE, value: {{ .Release.Namespace | quote }}}
-            - {name: SRE_AUTO_MEMORY, value: {{ .Values.autoMemory | quote }}}
-            - {name: SRE_MEMORY_CAP, value: {{ .Values.memoryCap | quote }}}
-            - {name: SRE_THRESHOLD, value: {{ .Values.threshold | quote }}}
-            - {name: SRE_PLANNER, value: {{ .Values.planner | quote }}}
-            - {name: SRE_LLM_SEND_LOGS, value: {{ .Values.llmSendLogs | quote }}}
-            - {name: SRE_ALERT_SECRET, valueFrom: {secretKeyRef: {name: sre-agent, key: alert-secret}}}
-            - {name: SRE_ADMIN_TOKEN, valueFrom: {secretKeyRef: {name: sre-agent, key: admin-token}}}
+            - {name: NV_MODE, value: {{ .Values.mode | quote }}}
+            - {name: NV_NAMESPACES, value: {{ join "," .Values.namespaces | quote }}}
+            - {name: NV_OWN_NAMESPACE, value: {{ .Release.Namespace | quote }}}
+            - {name: NV_AUTO_MEMORY, value: {{ .Values.autoMemory | quote }}}
+            - {name: NV_MEMORY_CAP, value: {{ .Values.memoryCap | quote }}}
+            - {name: NV_THRESHOLD, value: {{ .Values.threshold | quote }}}
+            - {name: NV_PLANNER, value: {{ .Values.planner | quote }}}
+            - {name: NV_LLM_SEND_LOGS, value: {{ .Values.llmSendLogs | quote }}}
+            - {name: NV_ALERT_SECRET, valueFrom: {secretKeyRef: {name: nightvigil, key: alert-secret}}}
+            - {name: NV_ADMIN_TOKEN, valueFrom: {secretKeyRef: {name: nightvigil, key: admin-token}}}
             {{- if .Values.openaiSecret }}
             - {name: OPENAI_API_KEY, valueFrom: {secretKeyRef: {name: {{ .Values.openaiSecret }}, key: OPENAI_API_KEY}}}
             {{- end }}
@@ -74,31 +74,31 @@ spec:
           emptyDir: {}
         - name: data
           {{- if .Values.persistence.enabled }}
-          persistentVolumeClaim: {claimName: sre-agent-data}
+          persistentVolumeClaim: {claimName: nightvigil-data}
           {{- else }}
           emptyDir: {}
           {{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: sre-agent-detector}
+metadata: {name: nightvigil-detector}
 spec:
   replicas: 1
-  selector: {matchLabels: {app: sre-agent-detector}}
+  selector: {matchLabels: {app: nightvigil-detector}}
   template:
-    metadata: {labels: {app: sre-agent-detector}}
+    metadata: {labels: {app: nightvigil-detector}}
     spec:
-      serviceAccountName: sre-agent-detector
-      {{- include "sre.pod" . | nindent 6 }}
+      serviceAccountName: nightvigil-detector
+      {{- include "nv.pod" . | nindent 6 }}
       containers:
         - name: detector
           image: {{ .Values.images.detector }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
-          {{- include "sre.ctr" . | nindent 10 }}
+          {{- include "nv.ctr" . | nindent 10 }}
           env:
-            - {name: SRE_NAMESPACES, value: {{ join "," .Values.namespaces | quote }}}
-            - {name: SRE_THRESHOLD, value: {{ .Values.threshold | quote }}}
-            - {name: SRE_ALERT_SECRET, valueFrom: {secretKeyRef: {name: sre-agent, key: alert-secret}}}
+            - {name: NV_NAMESPACES, value: {{ join "," .Values.namespaces | quote }}}
+            - {name: NV_THRESHOLD, value: {{ .Values.threshold | quote }}}
+            - {name: NV_ALERT_SECRET, valueFrom: {secretKeyRef: {name: nightvigil, key: alert-secret}}}
             {{- range $k, $v := .Values.detectorEnv }}
             - {name: {{ $k }}, value: {{ $v | quote }}}
             {{- end }}
@@ -107,10 +107,10 @@ spec:
 # Only the detector reaches the controller; people use kubectl port-forward.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: sre-agent-controller}
+metadata: {name: nightvigil-controller}
 spec:
-  podSelector: {matchLabels: {app: sre-agent-controller}}
+  podSelector: {matchLabels: {app: nightvigil-controller}}
   policyTypes: [Ingress]
   ingress:
-    - from: [{podSelector: {matchLabels: {app: sre-agent-detector}}}]
+    - from: [{podSelector: {matchLabels: {app: nightvigil-detector}}}]
       ports: [{port: 8080}]
