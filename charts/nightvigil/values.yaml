@@ -21,6 +21,22 @@ agents:
   maxSteps: 12           # tool calls the investigator may make per incident
   readLogs: true         # let the investigator read recent pod logs (redacted, treated as untrusted)
 
+# Telling people. URLs and tokens live in one Secret in this namespace (keys listed below); leave
+# notifySecret empty to send nothing. Messages are written by code and cannot ping channels.
+notify:
+  secret: ""             # keys, all optional: slack-url, discord-url, webhook-url, webhook-secret
+  events: awaiting_approval,escalated,failed,rolled_back,unknown,proposed,resolved
+
+# GitHub: an issue for each incident that needs a person, and pull requests for apps deployed from Git
+# (Argo CD, Flux, a pipeline). Such apps are never changed directly for a lasting fix; with
+# nightvigil.io/git: "owner/repo:path/to/deployment.yaml" on the Deployment the fix becomes a pull request.
+github:
+  tokenSecret: ""        # Secret with the key token: a fine-grained token with Issues and, for the
+                         # repositories below, Contents and Pull requests (read and write)
+  apiUrl: https://api.github.com
+  issuesRepo: ""         # owner/repo for incident issues; empty = no issues
+  repos: []              # owner/repo list Nightvigil may open pull requests in; empty = none
+
 images:
   controller: ghcr.io/gauravch-code/nightvigil-controller:2.0.0
   detector: ghcr.io/gauravch-code/nightvigil-detector:2.0.0
@@ -30,7 +46,7 @@ persistence:
   enabled: true
   size: 256Mi
 
-# Make the Kubernetes API server itself reject anything but memory and annotation changes from this agent.
+# Make the Kubernetes API server itself reject any change from this agent beyond what each app's owner allows.
 admissionPolicy: true
 
 extraEnv: {}             # e.g. NV_SOAK_S: "30"

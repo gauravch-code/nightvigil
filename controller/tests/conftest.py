@@ -44,6 +44,7 @@ class FakeCluster:
         # the revision before: only the image differs, rolled out 10 minutes ago
         self.prev = Revision(number=4, images={"app": "shop:1.2"}, image_only=True, current_age_s=600)
         self.autoscaled = False
+        self.labels: dict[str, str] = {}
 
     def paused(self):
         return self.off
@@ -77,6 +78,7 @@ class FakeCluster:
             self.restarts += 1
         up = 0 if self.stuck and self.writes else self.replicas
         return Snapshot(target=t, uid="u", resource_version=str(self.rv), annotations=dict(self.ann),
+                        labels=dict(self.labels),
                         containers=[Container(name="app", limit=self.limit, request=self.request, image=self.image)],
                         replicas=self.replicas, updated=self.replicas, available=up, total=self.replicas,
                         generation=self.gen, observed_generation=self.gen, pods=["p1", "p2"],

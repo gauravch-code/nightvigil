@@ -22,8 +22,10 @@ log = logging.getLogger("nightvigil")
 class Engine:
     def __init__(self, s: Settings, cluster: Cluster, store: Store, brain, *,
                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
-                 workers: int = 4):
+                 workers: int = 4, notify: Callable[[str], None] | None = None, gitops=None):
         self.s, self.k, self.store = s, cluster, store
+        self.notify = notify or (lambda inc: None)
+        self.gitops = gitops  # opens pull requests for apps deployed from Git; None = not configured
         self.brain = brain  # anything with plan(alert, snapshot, history) -> brain.Plan
         self.clock, self.sleep = clock, sleep
         self.pool = ThreadPoolExecutor(workers) if workers else None
@@ -65,7 +67,8 @@ class Engine:
             actions_hour=self.store.count_acted(now - 3600, t), global_hour=self.store.count_acted(now - 3600),
             raises_day=self.store.count_acted(now - 86400, t, ActionType.SET_MEMORY),
             rollbacks_day=self.store.count_acted(now - 86400, t, ActionType.ROLLBACK),
-            scales_day=self.store.count_acted(now - 86400, t, ActionType.SCALE))
+            scales_day=self.store.count_acted(now - 86400, t, ActionType.SCALE),
+            proposals_day=self.store.count_status(now - 86400, t, Status.PROPOSED))
 
     def decide(self, inc: str, alert: Alert) -> None:
         snap, h = self.k.snapshot(alert.target, full=True), self.history(alert.target)
@@ -86,10 +89,29 @@ class Engine:
             self._finish(inc, Status.DENIED, "; ".join(d.reasons))
         elif d.verdict == "observe":
             self._finish(inc, Status.OBSERVED, f"would have done {plan.action.id}: {plan.action.reason}")
+        elif d.verdict == "propose":
+            self._propose(inc, plan.action, snap, plan.findings)
         elif d.verdict == "approve":
             self.store.update(inc, status=Status.AWAITING, expires=self.clock() + self.s.approval_ttl_s)
+            self.notify(inc)
         elif self.store.claim(inc, Status.OPEN, Status.EXECUTING):
             self.execute(inc, approved=False)
+
+    def _propose(self, inc: str, action: Action, snap: Snapshot, findings: dict | None) -> None:
+        from .github import GitHubError
+        from .gitops import NotApplicable, describe
+
+        what = describe(action, snap)
+        if self.gitops is None:
+            return self._finish(inc, Status.ESCALATED, f"deployed from Git and no GitHub access is configured; "
+                                                       f"suggested change: {what}. {action.reason}")
+        try:
+            url = self.gitops.propose(inc, action, snap, findings)
+        except (NotApplicable, GitHubError) as e:
+            return self._finish(inc, Status.ESCALATED, f"could not open a pull request ({e}); "
+                                                       f"suggested change: {what}. {action.reason}")
+        self.store.audit("controller", "pull_request", inc, {"url": url, "change": what})
+        self._finish(inc, Status.PROPOSED, f"pull request opened: {url} ({what})")
 
     def _decided(self, inc: str, d: Decision) -> None:
         self.store.update(inc, decision=d.model_dump())
@@ -292,3 +314,7 @@ class Engine:
         self.store.update(inc, status=st, detail=detail, finished=self.clock())
         self.store.audit("controller", st.value, inc, {"detail": detail})
         log.info("incident %s %s: %s", inc, st.value, detail)
+        try:
+            self.notify(inc)
+        except Exception:
+            log.exception("notify %s", inc)

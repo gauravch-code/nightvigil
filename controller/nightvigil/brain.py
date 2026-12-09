@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 
 from .agent import Agent, Tool, obj
 from .config import Settings
+from .gitops import git_target, managed_by
 from .k8s import Cluster
 from .llm import LLM
 from .models import MI, Action, ActionType, Alert, Snapshot, to_mi
@@ -164,6 +165,9 @@ class AgentBrain:
                 "restarted_in_last_minutes": h.recent_restart, "memory_raises_today": h.raises_day,
                 "memory_raises_allowed_per_day": self.s.raises_per_day,
                 "fixes_the_owner_allows": sorted(allowed(snap)), "mode": mode_for(self.s, snap),
+                "deployed_by": managed_by(snap) or ("Git" if git_target(snap) else "applied directly"),
+                "lasting_fixes_become": "a pull request a person merges" if git_target(snap) or managed_by(snap)
+                else "a direct change to the cluster",
             },
             "rollback": self._rollback_facts(snap, h),
             "scaling": {"replicas": snap.replicas, "owner_maximum": max_replicas(snap),

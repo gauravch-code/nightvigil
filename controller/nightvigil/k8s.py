@@ -87,7 +87,7 @@ class KubeCluster:
         st = d.status
         return Snapshot(
             target=t, uid=d.metadata.uid, resource_version=d.metadata.resource_version,
-            annotations=d.metadata.annotations or {}, containers=conts,
+            annotations=d.metadata.annotations or {}, labels=d.metadata.labels or {}, containers=conts,
             replicas=1 if d.spec.replicas is None else d.spec.replicas, updated=st.updated_replicas or 0,
             available=st.available_replicas or 0, total=st.replicas or 0, generation=d.metadata.generation,
             observed_generation=st.observed_generation or 0, paused=bool(d.spec.paused),

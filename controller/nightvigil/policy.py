@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 
 from .config import Settings
+from .gitops import GIT, LASTING, git_target, managed_by
 from .models import Action, ActionType, Decision, Snapshot, parse_bytes, repository, to_mi
 
 ENABLED = "nightvigil.io/enabled"
@@ -31,6 +32,7 @@ class History:
     raises_day: int = 0
     rollbacks_day: int = 0
     scales_day: int = 0
+    proposals_day: int = 0   # pull requests opened for this app
 
 
 def allowed(snap: Snapshot) -> set[str]:
@@ -98,11 +100,15 @@ def check(s: Settings, action: Action, snap: Snapshot, h: History, *, paused: bo
     elif action.type is ActionType.ESCALATE:
         no.append("escalation is not a cluster action")
 
+    git = action.type in LASTING and _git(s, snap, h, no)
+
     if no:
         return Decision(verdict="deny", reasons=no)
     mode = mode_for(s, snap)
     if mode == "observe":
         return Decision(verdict="observe", reasons=["observe mode: recorded, not executed"])
+    if git:  # the pull request is the approval: a person merges it
+        return Decision(verdict="propose", reasons=["deployed from Git: the fix goes to a pull request"])
     if mode == "approve":
         return Decision(verdict="approve", reasons=["approve mode: a person must confirm"])
     if action.type is ActionType.SET_MEMORY and not s.auto_memory:
@@ -169,3 +175,23 @@ def _check_scale(s: Settings, action: Action, snap: Snapshot, h: History) -> lis
     if h.scales_day >= s.scales_per_day:
         no.append(f"already scaled up {h.scales_day}x in 24 h")
     return no
+
+
+def _git(s: Settings, snap: Snapshot, h: History, no: list[str]) -> bool:
+    """Should this lasting fix go to Git instead of the cluster? Adds reasons to `no` when it cannot."""
+    t, who = git_target(snap), managed_by(snap)
+    if t is None and GIT in snap.annotations:
+        no.append(f"{GIT} is not in the form owner/repo[@branch]:path.yaml")
+        return True
+    if t is None and who is None:
+        return False
+    if t is None:
+        no.append(f"{who} manages this app, so a direct change would be undone at the next sync; "
+                  f"set {GIT} to get a pull request instead")
+    elif t.repo not in s.git_repos:
+        no.append(f"Nightvigil may not open pull requests in {t.repo} (not in git_repos)")
+    elif not s.github_token:
+        no.append("no GitHub token is configured for pull requests")
+    elif h.proposals_day >= 1:
+        no.append("a pull request was already opened for this app in the last 24 h")
+    return True

@@ -118,6 +118,7 @@ class Snapshot(BaseModel):
     uid: str
     resource_version: str
     annotations: dict[str, str] = {}
+    labels: dict[str, str] = {}
     containers: list[Container]
     replicas: int
     updated: int
@@ -144,7 +145,7 @@ class Snapshot(BaseModel):
 
 
 class Decision(BaseModel):
-    verdict: Literal["allow", "approve", "deny", "observe"]
+    verdict: Literal["allow", "approve", "deny", "observe", "propose"]
     reasons: list[str]
 
 
@@ -152,6 +153,7 @@ class Status(str, Enum):
     OPEN = "open"
     INVESTIGATING = "investigating"  # the agents are looking
     OBSERVED = "observed"           # shadow mode: would have acted
+    PROPOSED = "proposed"           # deployed from Git: a pull request was opened instead of acting
     DENIED = "denied"
     AWAITING = "awaiting_approval"
     EXECUTING = "executing"
@@ -166,4 +168,5 @@ class Status(str, Enum):
 
 
 ACTIVE = {Status.OPEN, Status.INVESTIGATING, Status.AWAITING, Status.EXECUTING, Status.VERIFYING}
-NEEDS_PERSON = {Status.ESCALATED, Status.ROLLED_BACK, Status.UNKNOWN, Status.REJECTED, Status.OBSERVED}
+NEEDS_PERSON = {Status.ESCALATED, Status.ROLLED_BACK, Status.UNKNOWN, Status.REJECTED, Status.OBSERVED,
+                Status.PROPOSED}

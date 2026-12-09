@@ -14,8 +14,8 @@ class Settings(BaseModel):
     mode: Literal["observe", "approve", "auto"] = "observe"
     namespaces: list[str] = Field(min_length=1)
     own_namespace: str = "nightvigil"
-    alert_secret: str = Field(min_length=16)
-    admin_token: str = Field(min_length=16)
+    alert_secret: str = Field(min_length=16, repr=False)
+    admin_token: str = Field(min_length=16, repr=False)
     db_path: str = "/data/nightvigil.db"
     memory_cap: int = 2 * 2**30          # no container is ever raised above this
     max_factor: float = Field(default=2.0, gt=1.0, le=2.0)
@@ -42,6 +42,17 @@ class Settings(BaseModel):
     llm_min_interval_s: float = Field(default=0.0, ge=0)  # space calls out for rate-limited free tiers
     agent_max_steps: int = Field(default=12, ge=2, le=40)
     read_logs: bool = True               # let the investigator read pod logs (redacted, treated as untrusted)
+    # telling people
+    notify_slack_url: str = Field(default="", repr=False)
+    notify_discord_url: str = Field(default="", repr=False)
+    notify_webhook_url: str = Field(default="", repr=False)
+    notify_webhook_secret: str = Field(default="", repr=False)
+    notify_on: str = "awaiting_approval,escalated,failed,rolled_back,unknown,proposed,resolved"
+    # GitHub: issues for incidents that need a person, and pull requests for apps deployed from Git
+    github_token: str = Field(default="", repr=False)
+    github_api_url: str = "https://api.github.com"
+    github_issues_repo: str = ""
+    git_repos: list[str] = []            # repositories Nightvigil may open pull requests in; empty = none
 
     @field_validator("namespaces")
     @classmethod
@@ -59,7 +70,7 @@ class Settings(BaseModel):
             v = e.get(f"NV_{f.upper()}")
             if v is None or v == "":
                 continue
-            if f == "namespaces":
+            if f in ("namespaces", "git_repos"):
                 kw[f] = [x.strip() for x in v.split(",")]
             else:
                 kw[f] = parse_bytes(v) if f == "memory_cap" else v

@@ -140,8 +140,16 @@ def build() -> FastAPI:
     store = Store(s.db_path)
     for i in store.recover():
         logging.warning("incident %s marked unknown after restart", i)
+    from .github import GitHub
+    from .gitops import GitOps
+    from .notify import Notifier
+
     k = KubeCluster(s.own_namespace)
     llm = from_settings(s)
     if llm is None:
         logging.warning("no agent model configured: every incident will be handed to a person")
-    return create_app(s, Engine(s, k, store, AgentBrain(s, k, llm)), store)
+    gh = GitHub(s.github_token, s.github_api_url) if s.github_token else None
+    notify = Notifier(s, store, github=gh)
+    gitops = GitOps(gh) if gh and s.git_repos else None
+    engine = Engine(s, k, store, AgentBrain(s, k, llm), notify=notify, gitops=gitops)
+    return create_app(s, engine, store)

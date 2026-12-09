@@ -108,6 +108,11 @@ class Store:
             rows = self.db.execute(q, a).fetchall()
         return sum(1 for r in rows if not action or json.loads(r["action"])["type"] == action.value)
 
+    def count_status(self, since: float, t: Target, status: Status) -> int:
+        with self.lock:
+            return self.db.execute("SELECT COUNT(*) FROM incidents WHERE created>? AND ns=? AND dep=? AND status=?",
+                                   (since, t.namespace, t.deployment, status.value)).fetchone()[0]
+
     def flag(self, k: str) -> bool:
         with self.lock:
             r = self.db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
