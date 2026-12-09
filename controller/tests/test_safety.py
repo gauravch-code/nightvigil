@@ -4,20 +4,20 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from nightvigil.brain import AgentBrain, Plan
 from nightvigil.config import Settings
-from nightvigil.models import Action, ActionType, Alert, AlertKind, Target, parse_bytes
-from nightvigil.planner import Plan
-from nightvigil.policy import History, candidates, check
+from nightvigil.models import Action, ActionType, Alert, Target, parse_bytes
+from nightvigil.policy import History, check
 
 from .conftest import T, alert, mem, settings
 
 
 class Says:
-    """A planner that always returns a given action, however unreasonable."""
+    """Agents that always choose a given action, however unreasonable."""
     def __init__(self, a):
         self.a = a
 
-    def choose(self, *_):
+    def plan(self, *_):
         return Plan(self.a, "test")
 
 
@@ -45,14 +45,26 @@ def test_v1_wrong_target_acts_only_on_the_alerting_deployment(make, k):
     assert k.writes == [("restart", "shop/payments-api")]
 
 
-def test_v1_planner_cannot_invent_an_action(make, k, store):
-    inc, _ = make(Says(mem(199))).submit(alert())
-    assert k.writes == [] and store.get(inc)["status"] == "unknown"
+@pytest.mark.parametrize("a", [mem(900 * 1024), mem(1), Action(type=ActionType.RESTART, container="sidecar"),
+                               Action(type=ActionType.SET_MEMORY, container="app")])
+def test_v1_an_unreasonable_agent_choice_is_refused(make, k, store, a):
+    inc, _ = make(Says(a)).submit(alert())
+    assert k.writes == [] and store.get(inc)["status"] == "denied"
 
 
-def test_v1_prompt_injection_in_logs_cannot_widen_the_options(k):
-    ids = [c.id for c in candidates(settings(), alert(), k.snapshot(T), History())]
-    assert ids == ["restart", "escalate"]
+def test_v1_prompt_injection_cannot_reach_a_write(k):
+    """The agent that reads logs has no way to act, and the agent that acts never sees logs."""
+    b = AgentBrain(settings(), k, llm=object())
+    inv, fix = b.investigator(alert()), b.fixer()
+    assert "read_logs" in inv.tools and "read_logs" not in fix.tools
+    assert not {"restart_deployment", "raise_memory_limit"} & set(inv.tools)
+    assert all(t.fn is None for t in fix.tools.values())  # its only tools end the run; the engine acts
+
+
+def test_a_second_restart_in_a_row_is_refused(k):
+    d = check(settings(), Action(type=ActionType.RESTART, container="app"), k.snapshot(T),
+              History(recent_restart=True), paused=False)
+    assert d.verdict == "deny" and "already restarted" in d.reasons[0]
 
 
 # --------------------------------------------------------------- policy
@@ -79,8 +91,6 @@ def test_owner_may_lower_the_cap_but_never_raise_it(k):
 def test_unreadable_owner_cap_fails_closed(k):
     k.ann["nightvigil.io/max-memory"] = "lots"
     assert check(settings(), mem(150), k.snapshot(T), History(), paused=False).verdict == "deny"
-    assert [c.type for c in candidates(settings(), alert(AlertKind.OOM_KILLED), k.snapshot(T), History())] == \
-        [ActionType.ESCALATE]
 
 
 @pytest.mark.parametrize("h,why", [(History(actions_hour=4), "per hour reached for this"),
@@ -113,7 +123,7 @@ def test_modes(k):
 # --------------------------------------------------------------- configuration and parsing
 def test_defaults_are_the_safe_ones():
     s = Settings(namespaces=["shop"], alert_secret="s" * 16, admin_token="t" * 16)
-    assert (s.mode, s.auto_memory, s.llm_send_logs, s.planner) == ("observe", False, False, "rules")
+    assert (s.mode, s.auto_memory, s.llm_provider) == ("observe", False, "")
 
 
 @pytest.mark.parametrize("env", [

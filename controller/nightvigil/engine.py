@@ -1,6 +1,6 @@
-"""Alert -> plan -> policy -> (approval) -> act -> verify -> maybe undo.
+"""Alert -> agents investigate and choose -> policy -> (approval) -> act -> measure -> maybe undo.
 
-Outcomes come from reading the cluster, never from what a model said it did.
+Outcomes come from reading the cluster, never from what an agent said it did.
 """
 from __future__ import annotations
 
@@ -12,20 +12,19 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .config import Settings
 from .k8s import Ambiguous, Cluster, Conflict, Refused
-from .models import Action, ActionType, Alert, Container, Decision, Snapshot, Status, Target, to_mi
-from .planner import RulesPlanner
-from .policy import History, candidates, check
+from .models import MEMORY_KINDS, Action, ActionType, Alert, Container, Decision, Snapshot, Status, Target, to_mi
+from .policy import History, check
 from .store import Store
 
 log = logging.getLogger("nightvigil")
 
 
 class Engine:
-    def __init__(self, s: Settings, cluster: Cluster, store: Store, planner=None, *,
+    def __init__(self, s: Settings, cluster: Cluster, store: Store, brain, *,
                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
                  workers: int = 4):
         self.s, self.k, self.store = s, cluster, store
-        self.planner = planner or RulesPlanner()
+        self.brain = brain  # anything with plan(alert, snapshot, history) -> brain.Plan
         self.clock, self.sleep = clock, sleep
         self.pool = ThreadPoolExecutor(workers) if workers else None
         self.intake, self.act = threading.Lock(), threading.Lock()
@@ -68,28 +67,23 @@ class Engine:
 
     def decide(self, inc: str, alert: Alert) -> None:
         snap, h = self.k.snapshot(alert.target), self.history(alert.target)
-        cands = candidates(self.s, alert, snap, h)
-        logs = ""
-        if getattr(self.planner, "wants_logs", False) and self.s.llm_send_logs:
-            try:
-                logs = self.k.logs(alert.target, alert.container)
-            except Exception:
-                logs = ""
-        plan = self.planner.choose(alert, snap, cands, logs)
-        if plan.action not in cands:  # a planner bug must not become a cluster action
-            raise ValueError("planner returned an action outside the candidate list")
-        self.store.update(inc, action=plan.action.model_dump(mode="json"), planner=plan.planner,
-                          detail=plan.diagnosis, before=snap.model_dump(mode="json"))
-        self.store.audit(plan.planner, "planned", inc,
-                         {"chose": plan.action.id, "from": [c.id for c in cands], "diagnosis": plan.diagnosis})
+        self.store.update(inc, status=Status.INVESTIGATING)
+        plan = self.brain.plan(alert, snap, h)
+        self.store.update(inc, status=Status.OPEN, action=plan.action.model_dump(mode="json"), planner=plan.who,
+                          detail=plan.diagnosis, before=snap.model_dump(mode="json"), findings=plan.findings,
+                          trace=plan.steps)
+        for st in plan.steps:  # the tamper-evident log records what each agent did, not what tools returned
+            if st["kind"] in ("call", "final", "error"):
+                self.store.audit(st["agent"], st["kind"], inc, {k: st[k] for k in ("tool", "args", "text") if k in st})
+        self.store.audit(plan.who, "planned", inc, {"chose": plan.action.id, "reason": plan.action.reason})
         if plan.action.type is ActionType.ESCALATE:
-            return self._finish(inc, Status.ESCALATED, plan.diagnosis)
+            return self._finish(inc, Status.ESCALATED, plan.action.reason or plan.diagnosis)
         d = check(self.s, plan.action, snap, h, paused=self.paused())
         self._decided(inc, d)
         if d.verdict == "deny":
             self._finish(inc, Status.DENIED, "; ".join(d.reasons))
         elif d.verdict == "observe":
-            self._finish(inc, Status.OBSERVED, f"would have done {plan.action.id}")
+            self._finish(inc, Status.OBSERVED, f"would have done {plan.action.id}: {plan.action.reason}")
         elif d.verdict == "approve":
             self.store.update(inc, status=Status.AWAITING, expires=self.clock() + self.s.approval_ttl_s)
         elif self.store.claim(inc, Status.OPEN, Status.EXECUTING):
@@ -185,7 +179,7 @@ class Engine:
 
     # ---------------------------------------------------------------- verify
     def _verify(self, inc: str, alert: Alert, action: Action, before: Snapshot) -> None:
-        ok, why, after, crashing = self._watch(inc, alert)
+        ok, why, after, crashing = self._watch(inc, alert, action)
         if after:
             self.store.update(inc, after=after.model_dump(mode="json"))
         if ok:
@@ -196,7 +190,11 @@ class Engine:
             return self._undo(inc, alert.target, before.container(action.container), action, why)
         self._finish(inc, Status.FAILED, why)
 
-    def _watch(self, inc: str, alert: Alert) -> tuple[bool | None, str, Snapshot | None, bool]:
+    @staticmethod
+    def _memory_matters(alert: Alert, action: Action) -> bool:
+        return alert.kind in MEMORY_KINDS or action.type is ActionType.SET_MEMORY
+
+    def _watch(self, inc: str, alert: Alert, action: Action) -> tuple[bool | None, str, Snapshot | None, bool]:
         """(healthy?, why, last snapshot, still crashing?). None means we could not tell."""
         snap, errors, end = None, 0, self.clock() + self.s.rollout_timeout_s
         while self.clock() < end:
@@ -226,6 +224,8 @@ class Engine:
             if set(snap.pods) != pods:  # scaled or rescheduled: start counting from these pods
                 base, pods = snap.restarts, set(snap.pods)
             seen = seen or alert.container in snap.percent
+        if not self._memory_matters(alert, action):
+            return True, f"stable for {self.s.soak_s}s: all pods available, no new crashes", snap, False
         if not snap.rolled_out:
             return False, "pods did not stay available", snap, True
         if not seen or alert.container not in snap.percent:

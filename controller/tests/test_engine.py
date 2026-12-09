@@ -279,7 +279,7 @@ def test_missing_metrics_is_explained(make, k, store):
 def test_undo_leaves_a_newer_deploy_alone_even_with_the_same_limit(make, k, store):
     e = make()
 
-    def watch(inc, a):  # verification fails, and a person redeploys right after it
+    def watch(inc, a, action=None):  # verification fails, and a person redeploys right after it
         snap = k.snapshot(a.target)
         k.stamp = "human"
         return False, "still crashing", snap, True

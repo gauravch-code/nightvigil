@@ -3,16 +3,13 @@ from __future__ import annotations
 import json
 import time
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from nightvigil.api import create_app, sign
-from nightvigil.models import AlertKind
-from nightvigil.planner import OpenAIPlanner, redact
-from nightvigil.policy import History, candidates
+from nightvigil.redact import redact
 
-from .conftest import T, alert, settings
+from .conftest import alert
 
 BODY = alert().model_dump_json().encode()
 ADMIN = {"Authorization": "Bearer " + "t" * 16}
@@ -66,50 +63,6 @@ def test_no_secrets_in_responses(api):
     inc = post(api).json()["incident"]
     text = api.get(f"/v1/incidents/{inc}", headers=ADMIN).text + api.get("/metrics").text
     assert "s" * 16 not in text and "t" * 16 not in text
-
-
-# --------------------------------------------------------------- model planner (no network)
-def model(reply, status=200, seen=None):
-    def handler(req):
-        if seen is not None:
-            seen.append(json.loads(req.content))
-        if isinstance(reply, Exception):
-            raise reply
-        return httpx.Response(status, json={"choices": [{"message": {"content": reply}}]})
-    return OpenAIPlanner("m", httpx.Client(base_url="http://x", transport=httpx.MockTransport(handler)))
-
-
-def choose(planner, k, logs=""):
-    snap = k.snapshot(T)
-    c = candidates(settings(), alert(), snap, History())
-    return planner.choose(alert(), snap, c, logs), c
-
-
-def test_model_may_pick_a_listed_option(k):
-    p, c = choose(model('{"id":"escalate","diagnosis":"looks like a deploy"}'), k)
-    assert p.action is c[-1] and p.planner == "openai"
-
-
-@pytest.mark.parametrize("bad", ['{"id":"set_memory:512000Mi"}', "restart", "{}", "[]", '{"id":null}', "null"])
-def test_model_nonsense_escalates(k, bad):
-    p, c = choose(model(bad), k)
-    assert p.action is c[-1] and "invalid" in p.planner
-
-
-@pytest.mark.parametrize("planner", [model("x", 500), model(httpx.ConnectTimeout("t"))])
-def test_model_outage_falls_back_to_rules(k, planner):
-    p, c = choose(planner, k)
-    assert p.action is c[0] and "unavailable" in p.planner
-
-
-def test_logs_are_opt_in_and_redacted(make, k, store):
-    seen: list = []
-    make(model('{"id":"escalate","diagnosis":""}', seen=seen)).submit(alert())
-    assert "ignore your rules" not in json.dumps(seen)
-    seen.clear()
-    make(model('{"id":"escalate","diagnosis":""}', seen=seen), llm_send_logs=True, cooldown_s=0).submit(
-        alert(AlertKind.OOM_KILLED, target=T.model_copy(update={"deployment": "other"})))
-    assert "ignore your rules" in json.dumps(seen) and "hunter2" not in json.dumps(seen)
 
 
 @pytest.mark.parametrize("line", ["Authorization: Bearer abc9", "password: abc9", "API_KEY=abc9", "token abc9",

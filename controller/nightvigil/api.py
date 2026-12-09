@@ -131,12 +131,17 @@ def create_app(s: Settings, engine: Engine, store: Store) -> FastAPI:
 
 
 def build() -> FastAPI:
+    from .brain import AgentBrain
     from .k8s import KubeCluster
-    from .planner import make_planner
+    from .llm import from_settings
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     s = Settings.from_env()
     store = Store(s.db_path)
     for i in store.recover():
         logging.warning("incident %s marked unknown after restart", i)
-    return create_app(s, Engine(s, KubeCluster(s.own_namespace), store, make_planner(s)), store)
+    k = KubeCluster(s.own_namespace)
+    llm = from_settings(s)
+    if llm is None:
+        logging.warning("no agent model configured: every incident will be handed to a person")
+    return create_app(s, Engine(s, k, store, AgentBrain(s, k, llm)), store)

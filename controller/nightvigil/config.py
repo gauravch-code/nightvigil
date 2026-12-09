@@ -31,9 +31,14 @@ class Settings(BaseModel):
     rollout_timeout_s: int = 180
     soak_s: int = 60
     poll_s: float = 3.0
-    planner: Literal["rules", "openai"] = "rules"
-    openai_model: str = "gpt-4.1-mini"
-    llm_send_logs: bool = False
+    # the agents' model: any provider with an OpenAI-compatible chat API. Empty = hand everything to a person
+    llm_provider: Literal["", "gemini", "openai", "ollama", "custom"] = ""
+    llm_model: str = "gemini-2.5-flash"
+    llm_base_url: str = ""
+    llm_api_key: str = Field(default="", repr=False)
+    llm_min_interval_s: float = Field(default=0.0, ge=0)  # space calls out for rate-limited free tiers
+    agent_max_steps: int = Field(default=12, ge=2, le=40)
+    read_logs: bool = True               # let the investigator read pod logs (redacted, treated as untrusted)
 
     @field_validator("namespaces")
     @classmethod
@@ -55,6 +60,9 @@ class Settings(BaseModel):
                 kw[f] = [x.strip() for x in v.split(",")]
             else:
                 kw[f] = parse_bytes(v) if f == "memory_cap" else v
+        if not kw.get("llm_api_key"):  # the usual variable names work too
+            prov = kw.get("llm_provider", "")
+            kw["llm_api_key"] = e.get({"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY"}.get(prov, ""), "")
         s = cls(**kw)
         if s.own_namespace in s.namespaces:
             raise ValueError("the agent must not manage its own namespace")

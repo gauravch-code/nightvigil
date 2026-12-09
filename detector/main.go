@@ -96,6 +96,13 @@ func collect(ctx context.Context, cs *kubernetes.Clientset, ns string) ([]Sample
 			}
 			out = append(out, podSamples(Target{ns, d.Name}, &p, use)...)
 		}
+		for _, c := range d.Status.Conditions {
+			if c.Type == "Progressing" && c.Status == corev1.ConditionFalse && c.Reason == "ProgressDeadlineExceeded" &&
+				len(d.Spec.Template.Spec.Containers) > 0 {
+				out = append(out, Sample{Target: Target{ns, d.Name}, PodUID: "deployment/" + string(d.UID),
+					Container: d.Spec.Template.Spec.Containers[0].Name, RolloutStuck: true})
+			}
+		}
 	}
 	return out, nil
 }
@@ -108,6 +115,13 @@ func podSamples(t Target, p *corev1.Pod, use map[string]usage) []Sample {
 		}
 	}
 	var out []Sample
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == "Unschedulable" &&
+			len(p.Spec.Containers) > 0 {
+			out = append(out, Sample{Target: t, PodUID: string(p.UID), Container: p.Spec.Containers[0].Name,
+				Unschedulable: c.LastTransitionTime.Time})
+		}
+	}
 	for _, st := range p.Status.ContainerStatuses {
 		s := Sample{Target: t, PodUID: string(p.UID), Container: st.Name, Restarts: st.RestartCount,
 			LimitBytes: limits[st.Name]}
@@ -118,7 +132,10 @@ func podSamples(t Target, p *corev1.Pod, use map[string]usage) []Sample {
 		if term != nil {
 			s.LastOOM, s.LastFinished = term.Reason == "OOMKilled", term.FinishedAt.Time
 		}
-		s.BackOff = st.State.Waiting != nil && st.State.Waiting.Reason == "CrashLoopBackOff"
+		if st.State.Waiting != nil {
+			s.Waiting = st.State.Waiting.Reason
+			s.BackOff = s.Waiting == "CrashLoopBackOff"
+		}
 		if u, ok := use[p.Name+"/"+st.Name]; ok {
 			s.UsageBytes, s.MetricsWindow = u.bytes, u.at
 		}
@@ -187,7 +204,8 @@ func main() {
 	}
 	every := time.Duration(envInt("NV_INTERVAL_S", 10)) * time.Second
 	d := NewDetector(Config{Threshold: float64(envInt("NV_THRESHOLD", 85)), Sustained: envInt("NV_SUSTAINED", 2),
-		OOMCount: envInt("NV_OOM_COUNT", 2), OOMWindow: time.Duration(envInt("NV_OOM_WINDOW_S", 600)) * time.Second})
+		OOMCount: envInt("NV_OOM_COUNT", 2), OOMWindow: time.Duration(envInt("NV_OOM_WINDOW_S", 600)) * time.Second,
+		Pending: time.Duration(envInt("NV_PENDING_S", 90)) * time.Second})
 	out := sender{env("NV_CONTROLLER_URL", "http://nightvigil-controller:8080"), secret,
 		&http.Client{Timeout: 5 * time.Second}}
 	log.Printf("watching %v every %s", namespaces, every)

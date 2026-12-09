@@ -55,12 +55,16 @@ spec:
             - {name: NV_AUTO_MEMORY, value: {{ .Values.autoMemory | quote }}}
             - {name: NV_MEMORY_CAP, value: {{ .Values.memoryCap | quote }}}
             - {name: NV_THRESHOLD, value: {{ .Values.threshold | quote }}}
-            - {name: NV_PLANNER, value: {{ .Values.planner | quote }}}
-            - {name: NV_LLM_SEND_LOGS, value: {{ .Values.llmSendLogs | quote }}}
+            - {name: NV_LLM_PROVIDER, value: {{ .Values.agents.provider | quote }}}
+            - {name: NV_LLM_MODEL, value: {{ .Values.agents.model | quote }}}
+            - {name: NV_LLM_BASE_URL, value: {{ .Values.agents.baseUrl | quote }}}
+            - {name: NV_LLM_MIN_INTERVAL_S, value: {{ .Values.agents.minIntervalS | quote }}}
+            - {name: NV_AGENT_MAX_STEPS, value: {{ .Values.agents.maxSteps | quote }}}
+            - {name: NV_READ_LOGS, value: {{ .Values.agents.readLogs | quote }}}
             - {name: NV_ALERT_SECRET, valueFrom: {secretKeyRef: {name: nightvigil, key: alert-secret}}}
             - {name: NV_ADMIN_TOKEN, valueFrom: {secretKeyRef: {name: nightvigil, key: admin-token}}}
-            {{- if .Values.openaiSecret }}
-            - {name: OPENAI_API_KEY, valueFrom: {secretKeyRef: {name: {{ .Values.openaiSecret }}, key: OPENAI_API_KEY}}}
+            {{- if .Values.agents.apiKeySecret }}
+            - {name: NV_LLM_API_KEY, valueFrom: {secretKeyRef: {name: {{ .Values.agents.apiKeySecret }}, key: api-key}}}
             {{- end }}
             {{- range $k, $v := .Values.extraEnv }}
             - {name: {{ $k }}, value: {{ $v | quote }}}

@@ -39,6 +39,13 @@ class AlertKind(str, Enum):
     MEMORY_PRESSURE = "memory_pressure"  # working set above the threshold, still running
     OOM_KILLED = "oom_killed"            # the kernel killed a container
     CRASH_LOOP = "crash_loop"            # crashing for a reason that is not memory
+    IMAGE_PULL = "image_pull"            # the image cannot be pulled
+    CONFIG_ERROR = "config_error"        # the container cannot be created (missing ConfigMap, Secret, key...)
+    UNSCHEDULABLE = "unschedulable"      # no node will take the pod
+    ROLLOUT_STUCK = "rollout_stuck"      # the deployment passed its progress deadline
+
+
+MEMORY_KINDS = {AlertKind.MEMORY_PRESSURE, AlertKind.OOM_KILLED}
 
 
 class Alert(BaseModel):
@@ -47,6 +54,7 @@ class Alert(BaseModel):
     container: str = Field(pattern=NAME)
     kind: AlertKind
     percent: float | None = Field(default=None, ge=0, le=100000)
+    reason: str | None = Field(default=None, pattern=r"^[A-Za-z]{1,60}$")  # Kubernetes' own reason word
 
 
 class ActionType(str, Enum):
@@ -112,6 +120,7 @@ class Decision(BaseModel):
 
 class Status(str, Enum):
     OPEN = "open"
+    INVESTIGATING = "investigating"  # the agents are looking
     OBSERVED = "observed"           # shadow mode: would have acted
     DENIED = "denied"
     AWAITING = "awaiting_approval"
@@ -126,5 +135,5 @@ class Status(str, Enum):
     REJECTED = "rejected"
 
 
-ACTIVE = {Status.OPEN, Status.AWAITING, Status.EXECUTING, Status.VERIFYING}
+ACTIVE = {Status.OPEN, Status.INVESTIGATING, Status.AWAITING, Status.EXECUTING, Status.VERIFYING}
 NEEDS_PERSON = {Status.ESCALATED, Status.ROLLED_BACK, Status.UNKNOWN, Status.REJECTED, Status.OBSERVED}

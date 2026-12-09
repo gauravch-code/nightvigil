@@ -1,14 +1,14 @@
-"""What may be done, decided in plain code.
+"""What may be done, decided in plain code. The agents choose; this only says no.
 
-The planner (rules or LLM) can only pick from `candidates()`. Whatever it picks must then pass
-`check()`, which runs again immediately before the cluster is written to.
+`check()` runs when the fixer agent has chosen, and again immediately before the cluster is written to.
+It never picks a fix itself.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 from .config import Settings
-from .models import MI, Action, ActionType, Alert, AlertKind, Decision, Snapshot, parse_bytes, to_mi
+from .models import Action, ActionType, Decision, Snapshot, parse_bytes, to_mi
 
 ENABLED = "nightvigil.io/enabled"
 MAX_MEMORY = "nightvigil.io/max-memory"
@@ -28,34 +28,6 @@ def cap_for(s: Settings, snap: Snapshot) -> int:
     if MAX_MEMORY in snap.annotations:  # an owner can lower the cap, never raise it
         cap = min(cap, parse_bytes(snap.annotations[MAX_MEMORY]))
     return cap
-
-
-def next_memory(s: Settings, snap: Snapshot, container: str) -> int | None:
-    c = snap.container(container)
-    if c is None or c.limit_bytes is None:
-        return None
-    new = min(int(c.limit_bytes * s.max_factor), cap_for(s, snap)) // MI * MI
-    return new if new > c.limit_bytes else None
-
-
-def candidates(s: Settings, alert: Alert, snap: Snapshot, h: History) -> list[Action]:
-    """Options in order of preference. ESCALATE is always available."""
-    out: list[Action] = []
-    if alert.kind is AlertKind.MEMORY_PRESSURE and not h.recent_restart:
-        out.append(Action(type=ActionType.RESTART, container=alert.container,
-                          reason="first occurrence: a rolling restart is the smallest fix"))
-    if alert.kind is AlertKind.OOM_KILLED or (alert.kind is AlertKind.MEMORY_PRESSURE and h.recent_restart):
-        try:
-            mem = next_memory(s, snap, alert.container)
-        except ValueError:
-            mem = None
-        if mem and h.raises_day < s.raises_per_day:
-            why = ("Kubernetes already restarts OOM-killed containers, so another restart cannot help"
-                   if alert.kind is AlertKind.OOM_KILLED else "the problem came back after a restart")
-            out.append(Action(type=ActionType.SET_MEMORY, container=alert.container, memory_bytes=mem,
-                              reason=f"{why}; raise the limit to {to_mi(mem)}"))
-    out.append(Action(type=ActionType.ESCALATE, reason="no safe automatic fix; a person should look"))
-    return out
 
 
 def check(s: Settings, action: Action, snap: Snapshot, h: History, *, paused: bool) -> Decision:
@@ -80,6 +52,9 @@ def check(s: Settings, action: Action, snap: Snapshot, h: History, *, paused: bo
     if h.global_hour >= s.global_hour:
         no.append(f"global limit of {s.global_hour} actions per hour reached")
 
+    if action.type is ActionType.RESTART and h.recent_restart:
+        no.append(f"already restarted in the last {s.escalation_window_s // 60} minutes; "
+                  "another restart is unlikely to help")
     if action.type is ActionType.SET_MEMORY:
         no += _check_memory(s, action, snap, h)
     elif action.type is ActionType.ESCALATE:

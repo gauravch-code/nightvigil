@@ -39,9 +39,12 @@ kind: Role
 metadata: {name: nightvigil-controller, namespace: {{ . }}}
 rules:
   - {apiGroups: [apps], resources: [deployments], verbs: [get{{ if ne $.Values.mode "observe" }}, patch{{ end }}]}
+  # read-only, for the investigating agent
   - {apiGroups: [""], resources: [pods], verbs: [list]}
+  - {apiGroups: [""], resources: [events], verbs: [list]}
+  - {apiGroups: [apps], resources: [replicasets], verbs: [list]}
   - {apiGroups: [metrics.k8s.io], resources: [pods], verbs: [list]}
-  {{- if $.Values.llmSendLogs }}
+  {{- if $.Values.agents.readLogs }}
   - {apiGroups: [""], resources: [pods/log], verbs: [get]}
   {{- end }}
 ---

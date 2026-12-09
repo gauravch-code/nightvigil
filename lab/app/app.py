@@ -4,6 +4,7 @@ BASE_MB       resident data after start-up
 LEAK_MB_S     leaks this much per second, forever
 BURST_MB      leaks this much once, then holds it (a stuck cache)
 FAIL          exit with an error at start-up (a crash that is not about memory)
+SAY           print this line at start-up
 SPIKE_MB      for SPIKE_S seconds every 60 s, then freed (normal busy behaviour)
 """
 import os
@@ -22,6 +23,8 @@ def num(k, d=0.0):
     return float(os.environ.get(k, d))
 
 
+if os.environ.get("SAY"):  # lets a test plant text in the logs, e.g. instructions aimed at an agent
+    print(os.environ["SAY"], flush=True)
 if os.environ.get("FAIL"):
     sys.exit("bad configuration: DATABASE_URL is not set")
 held = [mb(num("BASE_MB", 5))]

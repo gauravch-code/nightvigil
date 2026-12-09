@@ -10,7 +10,17 @@ const (
 	MemoryPressure = "memory_pressure"
 	OOMKilled      = "oom_killed"
 	CrashLoop      = "crash_loop"
+	ImagePull      = "image_pull"
+	ConfigError    = "config_error"
+	Unschedulable  = "unschedulable"
+	RolloutStuck   = "rollout_stuck"
 )
+
+// waitingKinds: container waiting reasons that mean "this will not start on its own".
+var waitingKinds = map[string]string{
+	"ImagePullBackOff": ImagePull, "InvalidImageName": ImagePull, "ErrImageNeverPull": ImagePull,
+	"CreateContainerConfigError": ConfigError, "CreateContainerError": ConfigError,
+}
 
 type Target struct {
 	Namespace  string `json:"namespace"`
@@ -22,6 +32,7 @@ type Alert struct {
 	Container string   `json:"container"`
 	Kind      string   `json:"kind"`
 	Percent   *float64 `json:"percent,omitempty"`
+	Reason    string   `json:"reason,omitempty"` // Kubernetes' own reason word, e.g. ImagePullBackOff
 }
 
 // Sample is what we know about one container of one pod at one moment.
@@ -36,6 +47,9 @@ type Sample struct {
 	UsageBytes    int64     // 0 when there are no metrics
 	LimitBytes    int64     // 0 when there is no limit
 	MetricsWindow time.Time // timestamp of the metric; the same reading must not count twice
+	Waiting       string    // why the container is not running, e.g. ImagePullBackOff
+	Unschedulable time.Time // the scheduler has refused the pod since then (zero = schedulable)
+	RolloutStuck  bool      // the deployment passed its progress deadline
 }
 
 type Config struct {
@@ -43,6 +57,7 @@ type Config struct {
 	Sustained int           // distinct metric readings above the threshold
 	OOMCount  int           // OOM kills inside the window; a single spike is not a pattern
 	OOMWindow time.Duration // how far back OOM kills count
+	Pending   time.Duration // how long a pod may wait for a node before it counts
 }
 
 type memory struct {
@@ -51,6 +66,8 @@ type memory struct {
 	high      int
 	lastRead  time.Time
 	lastVisit time.Time
+	waiting   int // consecutive checks stuck in the same waiting reason
+	waitWhy   string
 }
 
 // Detector turns samples into alerts. It keeps only what it needs to tell a pattern from a blip.
@@ -83,16 +100,36 @@ func (d *Detector) Evaluate(now time.Time, samples []Sample) []Alert {
 		m.seen, m.restarts = true, s.Restarts
 		d.ooms[group] = keepAfter(d.ooms[group], now.Add(-d.cfg.OOMWindow))
 
-		raise := func(kind string, pct *float64) {
+		raise := func(kind, reason string, pct *float64) {
 			if cur, ok := best[group]; !ok || rank(kind) > rank(cur.Kind) {
-				best[group] = Alert{Target: s.Target, Container: s.Container, Kind: kind, Percent: pct}
+				best[group] = Alert{Target: s.Target, Container: s.Container, Kind: kind, Percent: pct, Reason: reason}
 			}
 		}
 		switch {
 		case s.LastOOM && len(d.ooms[group]) >= d.cfg.OOMCount:
-			raise(OOMKilled, nil)
+			raise(OOMKilled, "OOMKilled", nil)
 		case s.BackOff && !s.LastOOM:
-			raise(CrashLoop, nil)
+			raise(CrashLoop, "CrashLoopBackOff", nil)
+		}
+		// waiting reasons must be seen on two checks in a row: a registry hiccup or a Secret created a
+		// moment later fixes itself
+		if kind, ok := waitingKinds[s.Waiting]; ok {
+			if m.waitWhy == s.Waiting {
+				m.waiting++
+			} else {
+				m.waitWhy, m.waiting = s.Waiting, 1
+			}
+			if m.waiting >= 2 {
+				raise(kind, s.Waiting, nil)
+			}
+		} else {
+			m.waitWhy, m.waiting = "", 0
+		}
+		if !s.Unschedulable.IsZero() && now.Sub(s.Unschedulable) >= d.cfg.Pending {
+			raise(Unschedulable, "Unschedulable", nil)
+		}
+		if s.RolloutStuck {
+			raise(RolloutStuck, "ProgressDeadlineExceeded", nil)
 		}
 		if s.LimitBytes > 0 && s.UsageBytes > 0 && s.MetricsWindow.After(m.lastRead) {
 			m.lastRead = s.MetricsWindow
@@ -103,7 +140,7 @@ func (d *Detector) Evaluate(now time.Time, samples []Sample) []Alert {
 				m.high = 0
 			}
 			if m.high >= d.cfg.Sustained {
-				raise(MemoryPressure, &pct)
+				raise(MemoryPressure, "", &pct)
 			}
 		}
 	}
@@ -125,7 +162,8 @@ func (d *Detector) Evaluate(now time.Time, samples []Sample) []Alert {
 }
 
 func rank(kind string) int {
-	return map[string]int{MemoryPressure: 1, CrashLoop: 2, OOMKilled: 3}[kind]
+	return map[string]int{MemoryPressure: 1, RolloutStuck: 2, Unschedulable: 3, CrashLoop: 4, ConfigError: 5,
+		ImagePull: 6, OOMKilled: 7}[kind]
 }
 
 func keepAfter(ts []time.Time, cut time.Time) []time.Time {
