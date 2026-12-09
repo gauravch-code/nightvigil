@@ -1,6 +1,6 @@
 """Privacy-safe summary of a real installation: counts and times only, no names, no logs.
 
-kubectl -n sre-agent exec deploy/sre-agent-controller -- python -m sre_agent.pilot_report
+kubectl -n nightvigil exec deploy/nightvigil-controller -- python -m nightvigil.pilot_report
 """
 from __future__ import annotations
 

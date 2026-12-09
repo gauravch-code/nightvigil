@@ -37,7 +37,7 @@ def create_app(s: Settings, engine: Engine, store: Store) -> FastAPI:
             try:
                 engine.expire()
             except Exception:
-                logging.getLogger("sre_agent").exception("janitor")
+                logging.getLogger("nightvigil").exception("janitor")
 
     @asynccontextmanager
     async def life(_: FastAPI):
@@ -45,7 +45,7 @@ def create_app(s: Settings, engine: Engine, store: Store) -> FastAPI:
         yield
         stop.set()
 
-    app = FastAPI(title="sre-agent", lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="nightvigil", lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
     seen: dict[str, float] = {}
     seen_lock = threading.Lock()
 
@@ -121,22 +121,35 @@ def create_app(s: Settings, engine: Engine, store: Store) -> FastAPI:
     @app.get("/metrics", response_class=PlainTextResponse)
     def metrics():
         rows = store.list(10000)
-        out = ["# TYPE sre_agent_incidents gauge"]
-        out += [f'sre_agent_incidents{{status="{st.value}"}} {sum(r["status"] == st.value for r in rows)}'
+        out = ["# TYPE nightvigil_incidents gauge"]
+        out += [f'nightvigil_incidents{{status="{st.value}"}} {sum(r["status"] == st.value for r in rows)}'
                 for st in Status]
-        out += ["# TYPE sre_agent_paused gauge", f"sre_agent_paused {int(engine.paused())}"]
+        out += ["# TYPE nightvigil_paused gauge", f"nightvigil_paused {int(engine.paused())}"]
         return "\n".join(out) + "\n"
 
     return app
 
 
 def build() -> FastAPI:
+    from .brain import AgentBrain
     from .k8s import KubeCluster
-    from .planner import make_planner
+    from .llm import from_settings
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     s = Settings.from_env()
     store = Store(s.db_path)
     for i in store.recover():
         logging.warning("incident %s marked unknown after restart", i)
-    return create_app(s, Engine(s, KubeCluster(s.own_namespace), store, make_planner(s)), store)
+    from .github import GitHub
+    from .gitops import GitOps
+    from .notify import Notifier
+
+    k = KubeCluster(s.own_namespace)
+    llm = from_settings(s)
+    if llm is None:
+        logging.warning("no agent model configured: every incident will be handed to a person")
+    gh = GitHub(s.github_token, s.github_api_url) if s.github_token else None
+    notify = Notifier(s, store, github=gh)
+    gitops = GitOps(gh) if gh and s.git_repos else None
+    engine = Engine(s, k, store, AgentBrain(s, k, llm), notify=notify, gitops=gitops)
+    return create_app(s, engine, store)

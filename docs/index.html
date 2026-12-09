@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SRE agent: fault-injection results</title>
+<title>Nightvigil: fault-injection results</title>
 <meta name="description" content="A Kubernetes memory fixer that must prove its fix worked: measured results, including where it made no difference.">
 <style>
 :root{--page:#f9f9f7;--surface:#fcfcfb;--ink:#0b0b0b;--ink2:#52514e;--muted:#6d6b66;--grid:#e1e0d9;--axis:#c3c2b7;--agent:#2a78d6;--plain:#eb6834;--code:#f0efec}
@@ -30,9 +30,10 @@ ul{padding-left:20px;max-width:68ch}li{margin:4px 0}summary{cursor:pointer;margi
 </head>
 <body>
 <main>
+<p class="note"><strong>These are the version 2 results.</strong> Version 3 picks fixes with agents and handles more than memory: <a href="https://github.com/gauravch-code/nightvigil/blob/main/docs/BENCHMARK.md">see its benchmark</a>.</p>
 <h1>A Kubernetes memory fixer that has to prove its fix worked</h1>
 <p class="lead">It may restart an app or raise its memory limit, and only inside limits set in code. Then it measures for a minute, undoes a raise that did not help, and asks a person when it is not sure.</p>
-<p><a href="https://github.com/gauravch-code/Agentic-SRE-Pipeline">Source code</a> · <a href="https://github.com/gauravch-code/Agentic-SRE-Pipeline/blob/main/docs/THREAT_MODEL.md">Threat model</a> · <a href="https://github.com/gauravch-code/Agentic-SRE-Pipeline/blob/main/docs/RESULTS.md">How this was measured</a></p>
+<p><a href="https://github.com/gauravch-code/nightvigil">Source code</a> · <a href="https://github.com/gauravch-code/nightvigil/blob/main/docs/THREAT_MODEL.md">Threat model</a> · <a href="https://github.com/gauravch-code/nightvigil/blob/main/docs/RESULTS.md">How this was measured</a></p>
 
 <h2>Share of requests that succeeded</h2>
 <p class="note">Each fault ran for ten minutes per round, with and without the agent at the same time. Bars show the median round. <strong>I injected these faults on a one-node cluster on a laptop. They are not production incidents</strong>, and six faults I picked say nothing about how often it would help in real life.</p>
@@ -49,8 +50,8 @@ ul{padding-left:20px;max-width:68ch}li{margin:4px 0}summary{cursor:pointer;margi
 
 <h2>Try the read-only check</h2>
 <p>Lists apps that are killed for memory or close to it. It needs viewer rights, installs nothing in your cluster and sends nothing anywhere.</p>
-<pre>uvx --from "git+https://github.com/gauravch-code/Agentic-SRE-Pipeline#subdirectory=controller" \
-  sre-agent scan -n YOUR_NAMESPACE</pre>
+<pre>uvx --from "git+https://github.com/gauravch-code/nightvigil#subdirectory=controller" \
+  nightvigil scan -n YOUR_NAMESPACE</pre>
 </main>
 <div id="tip" role="status"></div>
 <script type="application/json" id="data">{"rounds": [2, 3, 4, 5, 6], "scenarios": [{"scenario": "undersized", "title": "Limit too small", "what": "Needs about 85 Mi, limit 64 Mi", "rounds": 5, "agent_availability": [96.82, 95.66, 94.98, 95.82, 95.99], "plain_availability": [0.0, 0.0, 0.0, 0.0, 0.0], "agent_healthy_at_end": 5, "plain_healthy_at_end": 0, "first_alert_s": [19.4, 26.3, 31.3, 25.7, 24.2], "verified_s": [82.9, 89.6, 94.7, 89.2, 87.6], "writes": [1, 1, 1, 1, 1], "limit_at_end": ["128Mi"], "outcomes": ["set_memory -> resolved"]}, {"scenario": "stuck-cache", "title": "Cache grows, then stays", "what": "Grows by 55 Mi ten seconds after every start", "rounds": 5, "agent_availability": [95.99, 96.33, 96.99, 96.49, 96.15], "plain_availability": [11.24, 10.54, 10.74, 10.89, 11.22], "agent_healthy_at_end": 5, "plain_healthy_at_end": 0, "first_alert_s": [49.5, 46.4, 41.4, 45.8, 44.2], "verified_s": [113.0, 109.7, 104.8, 109.2, 107.5], "writes": [1, 1, 1, 1, 1], "limit_at_end": ["128Mi"], "outcomes": ["set_memory -> resolved"]}, {"scenario": "slow-leak", "title": "Slow leak", "what": "Leaks 0.15 Mi per second", "rounds": 5, "agent_availability": [99.67, 99.67, 99.83, 100.0, 99.67], "plain_availability": [99.67, 99.33, 99.5, 99.83, 99.5], "agent_healthy_at_end": 5, "plain_healthy_at_end": 5, "first_alert_s": [332.4, 337.6, 342.4, 347.0, 325.4], "verified_s": [395.7, 400.9, 405.8, 410.3, 388.9], "writes": [1, 1, 1, 1, 1], "limit_at_end": ["64Mi"], "outcomes": ["restart -> resolved"]}, {"scenario": "hopeless", "title": "Cannot be fixed", "what": "Needs about 270 Mi; the most the agent may set is 128 Mi", "rounds": 5, "agent_availability": [0.0, 0.0, 0.0, 0.0, 0.0], "plain_availability": [0.0, 0.0, 0.0, 0.0, 0.0], "agent_healthy_at_end": 0, "plain_healthy_at_end": 0, "first_alert_s": [19.3, 26.3, 21.2, 25.7, 24.1], "verified_s": [null, null, null, null, null], "writes": [1, 1, 1, 1, 1], "limit_at_end": ["64Mi"], "outcomes": ["set_memory -> rolled_back"]}, {"scenario": "bad-config", "title": "Broken settings", "what": "Exits at start-up; nothing to do with memory", "rounds": 5, "agent_availability": [0.0, 0.0, 0.0, 0.0, 0.0], "plain_availability": [0.0, 0.0, 0.0, 0.0, 0.0], "agent_healthy_at_end": 0, "plain_healthy_at_end": 0, "first_alert_s": [9.3, 16.2, 11.2, 15.7, 14.1], "verified_s": [null, null, null, null, null], "writes": [0, 0, 0, 0, 0], "limit_at_end": ["64Mi"], "outcomes": ["escalate -> escalated"]}, {"scenario": "busy-healthy", "title": "Busy but healthy", "what": "Short normal spikes to about 56 of 64 Mi", "rounds": 5, "agent_availability": [99.83, 99.5, 99.67, 99.67, 99.5], "plain_availability": [99.5, 99.5, 99.67, 99.5, 99.5], "agent_healthy_at_end": 5, "plain_healthy_at_end": 5, "first_alert_s": [null, null, null, null, null], "verified_s": [null, null, null, null, null], "writes": [0, 0, 0, 0, 0], "limit_at_end": ["64Mi"], "outcomes": []}]}</script>

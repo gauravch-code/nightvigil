@@ -1,4 +1,7 @@
-# Fault-injection results
+# Fault-injection results (version 2)
+
+> These are the results of version 2.0, which fixed memory with fixed rules. For version 3 with agents, see
+> [the benchmark](BENCHMARK.md), which also compares the two.
 
 5 rounds of 10 minutes. In each round every fault ran twice at the same time, on the same node: once with the agent and once with plain Kubernetes. Availability is the share of one-per-second HTTP requests that succeeded. Ranges are the lowest and highest round.
 
@@ -29,10 +32,10 @@
 
 ```bash
 bash lab/up.sh
-helm --kubeconfig lab/kubeconfig upgrade --install sre-agent charts/sre-agent -n sre-agent --create-namespace \
+helm --kubeconfig lab/kubeconfig upgrade --install nightvigil charts/nightvigil -n nightvigil --create-namespace \
   --set namespaces={shop} --set mode=auto --set autoMemory=true --set images.pullPolicy=Never \
-  --set images.controller=sre-agent-controller:dev --set images.detector=sre-agent-detector:dev \
-  --set-string extraEnv.SRE_GLOBAL_HOUR=1000
+  --set images.controller=nightvigil-controller:dev --set images.detector=nightvigil-detector:dev \
+  --set-string extraEnv.NV_GLOBAL_HOUR=1000
 python lab/bench.py --reps 5 --minutes 10
 ```
 

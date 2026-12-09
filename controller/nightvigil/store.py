@@ -14,14 +14,14 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS incidents (
   id TEXT PRIMARY KEY, ns TEXT, dep TEXT, kind TEXT, status TEXT, created REAL, updated REAL, alerts INTEGER,
   alert TEXT, action TEXT, planner TEXT, decision TEXT, before TEXT, after TEXT, detail TEXT, expires REAL,
-  acted REAL, finished REAL);
+  acted REAL, finished REAL, findings TEXT, trace TEXT);
 CREATE INDEX IF NOT EXISTS ix_inc ON incidents(ns, dep, created);
 CREATE TABLE IF NOT EXISTS audit (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, actor TEXT, event TEXT, incident TEXT, data TEXT,
   prev TEXT, hash TEXT);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
 """
-_JSON = {"alert", "action", "decision", "before", "after"}
+_JSON = {"alert", "action", "decision", "before", "after", "findings", "trace"}
 
 
 def _digest(*parts) -> str:
@@ -35,6 +35,10 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.executescript(SCHEMA)
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(incidents)")}
+        for col in ("findings", "trace"):  # databases created by version 2
+            if col not in have:
+                self.db.execute(f"ALTER TABLE incidents ADD COLUMN {col} TEXT")
         self.lock = threading.RLock()
 
     # ---------------------------------------------------------------- incidents
@@ -104,6 +108,11 @@ class Store:
             rows = self.db.execute(q, a).fetchall()
         return sum(1 for r in rows if not action or json.loads(r["action"])["type"] == action.value)
 
+    def count_status(self, since: float, t: Target, status: Status) -> int:
+        with self.lock:
+            return self.db.execute("SELECT COUNT(*) FROM incidents WHERE created>? AND ns=? AND dep=? AND status=?",
+                                   (since, t.namespace, t.deployment, status.value)).fetchone()[0]
+
     def flag(self, k: str) -> bool:
         with self.lock:
             r = self.db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
@@ -121,8 +130,9 @@ class Store:
                 self.update(r["id"], status=Status.UNKNOWN, detail="controller restarted mid-action; check by hand")
                 self.audit("controller", "recovered_as_unknown", r["id"], {"was": st.value})
                 out.append(r["id"])
-        for r in self.list(1000, Status.OPEN.value):
-            self.update(r["id"], status=Status.EXPIRED, detail="controller restarted before deciding")
+        for st in (Status.OPEN, Status.INVESTIGATING):
+            for r in self.list(1000, st.value):
+                self.update(r["id"], status=Status.EXPIRED, detail="controller restarted before deciding")
         return out
 
     # ---------------------------------------------------------------- audit

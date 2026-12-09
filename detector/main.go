@@ -24,7 +24,7 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-const enabled = "sre-agent.io/enabled"
+const enabled = "nightvigil.io/enabled"
 
 func sign(secret, ts string, body []byte) string {
 	h := hmac.New(sha256.New, []byte(secret))
@@ -96,6 +96,13 @@ func collect(ctx context.Context, cs *kubernetes.Clientset, ns string) ([]Sample
 			}
 			out = append(out, podSamples(Target{ns, d.Name}, &p, use)...)
 		}
+		for _, c := range d.Status.Conditions {
+			if c.Type == "Progressing" && c.Status == corev1.ConditionFalse && c.Reason == "ProgressDeadlineExceeded" &&
+				len(d.Spec.Template.Spec.Containers) > 0 {
+				out = append(out, Sample{Target: Target{ns, d.Name}, PodUID: "deployment/" + string(d.UID),
+					Container: d.Spec.Template.Spec.Containers[0].Name, RolloutStuck: true})
+			}
+		}
 	}
 	return out, nil
 }
@@ -108,6 +115,13 @@ func podSamples(t Target, p *corev1.Pod, use map[string]usage) []Sample {
 		}
 	}
 	var out []Sample
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == "Unschedulable" &&
+			len(p.Spec.Containers) > 0 {
+			out = append(out, Sample{Target: t, PodUID: string(p.UID), Container: p.Spec.Containers[0].Name,
+				Unschedulable: c.LastTransitionTime.Time})
+		}
+	}
 	for _, st := range p.Status.ContainerStatuses {
 		s := Sample{Target: t, PodUID: string(p.UID), Container: st.Name, Restarts: st.RestartCount,
 			LimitBytes: limits[st.Name]}
@@ -118,7 +132,20 @@ func podSamples(t Target, p *corev1.Pod, use map[string]usage) []Sample {
 		if term != nil {
 			s.LastOOM, s.LastFinished = term.Reason == "OOMKilled", term.FinishedAt.Time
 		}
-		s.BackOff = st.State.Waiting != nil && st.State.Waiting.Reason == "CrashLoopBackOff"
+		if r := st.State.Running; r != nil && !st.Ready {
+			// counted from whichever is later: the container start or the pod losing readiness, so a
+			// container that keeps crashing and coming back never looks like a long unready stretch
+			s.Unready = r.StartedAt.Time
+			for _, c := range p.Status.Conditions {
+				if c.Type == corev1.PodReady && c.Status == corev1.ConditionFalse && c.LastTransitionTime.After(s.Unready) {
+					s.Unready = c.LastTransitionTime.Time
+				}
+			}
+		}
+		if st.State.Waiting != nil {
+			s.Waiting = st.State.Waiting.Reason
+			s.BackOff = s.Waiting == "CrashLoopBackOff"
+		}
 		if u, ok := use[p.Name+"/"+st.Name]; ok {
 			s.UsageBytes, s.MetricsWindow = u.bytes, u.at
 		}
@@ -172,9 +199,9 @@ func envInt(k string, def int) int {
 }
 
 func main() {
-	secret, namespaces := os.Getenv("SRE_ALERT_SECRET"), strings.Split(os.Getenv("SRE_NAMESPACES"), ",")
-	if len(secret) < 16 || os.Getenv("SRE_NAMESPACES") == "" {
-		log.Fatal("SRE_ALERT_SECRET (16+ characters) and SRE_NAMESPACES are required")
+	secret, namespaces := os.Getenv("NV_ALERT_SECRET"), strings.Split(os.Getenv("NV_NAMESPACES"), ",")
+	if len(secret) < 16 || os.Getenv("NV_NAMESPACES") == "" {
+		log.Fatal("NV_ALERT_SECRET (16+ characters) and NV_NAMESPACES are required")
 	}
 	rc, err := rest.InClusterConfig()
 	if err != nil {
@@ -185,10 +212,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	every := time.Duration(envInt("SRE_INTERVAL_S", 10)) * time.Second
-	d := NewDetector(Config{Threshold: float64(envInt("SRE_THRESHOLD", 85)), Sustained: envInt("SRE_SUSTAINED", 2),
-		OOMCount: envInt("SRE_OOM_COUNT", 2), OOMWindow: time.Duration(envInt("SRE_OOM_WINDOW_S", 600)) * time.Second})
-	out := sender{env("SRE_CONTROLLER_URL", "http://sre-agent-controller:8080"), secret,
+	every := time.Duration(envInt("NV_INTERVAL_S", 10)) * time.Second
+	d := NewDetector(Config{Threshold: float64(envInt("NV_THRESHOLD", 85)), Sustained: envInt("NV_SUSTAINED", 2),
+		OOMCount: envInt("NV_OOM_COUNT", 2), OOMWindow: time.Duration(envInt("NV_OOM_WINDOW_S", 600)) * time.Second,
+		Pending: time.Duration(envInt("NV_PENDING_S", 90)) * time.Second,
+		Unready: time.Duration(envInt("NV_UNREADY_S", 120)) * time.Second})
+	out := sender{env("NV_CONTROLLER_URL", "http://nightvigil-controller:8080"), secret,
 		&http.Client{Timeout: 5 * time.Second}}
 	log.Printf("watching %v every %s", namespaces, every)
 	for {

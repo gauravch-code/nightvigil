@@ -1,0 +1,7 @@
+apiVersion: v2
+name: nightvigil
+description: On-call agents that investigate Kubernetes failures and apply guarded, verified fixes
+type: application
+version: 3.0.0
+appVersion: "3.0.0"
+kubeVersion: ">=1.30.0-0"

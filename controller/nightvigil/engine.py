@@ -1,6 +1,6 @@
-"""Alert -> plan -> policy -> (approval) -> act -> verify -> maybe undo.
+"""Alert -> agents investigate and choose -> policy -> (approval) -> act -> measure -> maybe undo.
 
-Outcomes come from reading the cluster, never from what a model said it did.
+Outcomes come from reading the cluster, never from what an agent said it did.
 """
 from __future__ import annotations
 
@@ -12,20 +12,21 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .config import Settings
 from .k8s import Ambiguous, Cluster, Conflict, Refused
-from .models import Action, ActionType, Alert, Container, Decision, Snapshot, Status, Target, to_mi
-from .planner import RulesPlanner
-from .policy import History, candidates, check
+from .models import MEMORY_KINDS, Action, ActionType, Alert, Container, Decision, Snapshot, Status, Target, to_mi
+from .policy import History, check
 from .store import Store
 
-log = logging.getLogger("sre_agent")
+log = logging.getLogger("nightvigil")
 
 
 class Engine:
-    def __init__(self, s: Settings, cluster: Cluster, store: Store, planner=None, *,
+    def __init__(self, s: Settings, cluster: Cluster, store: Store, brain, *,
                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
-                 workers: int = 4):
+                 workers: int = 4, notify: Callable[[str], None] | None = None, gitops=None):
         self.s, self.k, self.store = s, cluster, store
-        self.planner = planner or RulesPlanner()
+        self.notify = notify or (lambda inc: None)
+        self.gitops = gitops  # opens pull requests for apps deployed from Git; None = not configured
+        self.brain = brain  # anything with plan(alert, snapshot, history) -> brain.Plan
         self.clock, self.sleep = clock, sleep
         self.pool = ThreadPoolExecutor(workers) if workers else None
         self.intake, self.act = threading.Lock(), threading.Lock()
@@ -64,36 +65,53 @@ class Engine:
         return History(
             recent_restart=self.store.count_acted(now - self.s.escalation_window_s, t, ActionType.RESTART) > 0,
             actions_hour=self.store.count_acted(now - 3600, t), global_hour=self.store.count_acted(now - 3600),
-            raises_day=self.store.count_acted(now - 86400, t, ActionType.SET_MEMORY))
+            raises_day=self.store.count_acted(now - 86400, t, ActionType.SET_MEMORY),
+            rollbacks_day=self.store.count_acted(now - 86400, t, ActionType.ROLLBACK),
+            scales_day=self.store.count_acted(now - 86400, t, ActionType.SCALE),
+            proposals_day=self.store.count_status(now - 86400, t, Status.PROPOSED))
 
     def decide(self, inc: str, alert: Alert) -> None:
-        snap, h = self.k.snapshot(alert.target), self.history(alert.target)
-        cands = candidates(self.s, alert, snap, h)
-        logs = ""
-        if getattr(self.planner, "wants_logs", False) and self.s.llm_send_logs:
-            try:
-                logs = self.k.logs(alert.target, alert.container)
-            except Exception:
-                logs = ""
-        plan = self.planner.choose(alert, snap, cands, logs)
-        if plan.action not in cands:  # a planner bug must not become a cluster action
-            raise ValueError("planner returned an action outside the candidate list")
-        self.store.update(inc, action=plan.action.model_dump(mode="json"), planner=plan.planner,
-                          detail=plan.diagnosis, before=snap.model_dump(mode="json"))
-        self.store.audit(plan.planner, "planned", inc,
-                         {"chose": plan.action.id, "from": [c.id for c in cands], "diagnosis": plan.diagnosis})
+        snap, h = self.k.snapshot(alert.target, full=True), self.history(alert.target)
+        self.store.update(inc, status=Status.INVESTIGATING)
+        plan = self.brain.plan(alert, snap, h)
+        self.store.update(inc, status=Status.OPEN, action=plan.action.model_dump(mode="json"), planner=plan.who,
+                          detail=plan.diagnosis, before=snap.model_dump(mode="json"), findings=plan.findings,
+                          trace=plan.steps)
+        for st in plan.steps:  # the tamper-evident log records what each agent did, not what tools returned
+            if st["kind"] in ("call", "final", "error"):
+                self.store.audit(st["agent"], st["kind"], inc, {k: st[k] for k in ("tool", "args", "text") if k in st})
+        self.store.audit(plan.who, "planned", inc, {"chose": plan.action.id, "reason": plan.action.reason})
         if plan.action.type is ActionType.ESCALATE:
-            return self._finish(inc, Status.ESCALATED, plan.diagnosis)
+            return self._finish(inc, Status.ESCALATED, plan.action.reason or plan.diagnosis)
         d = check(self.s, plan.action, snap, h, paused=self.paused())
         self._decided(inc, d)
         if d.verdict == "deny":
             self._finish(inc, Status.DENIED, "; ".join(d.reasons))
         elif d.verdict == "observe":
-            self._finish(inc, Status.OBSERVED, f"would have done {plan.action.id}")
+            self._finish(inc, Status.OBSERVED, f"would have done {plan.action.id}: {plan.action.reason}")
+        elif d.verdict == "propose":
+            self._propose(inc, plan.action, snap, plan.findings)
         elif d.verdict == "approve":
             self.store.update(inc, status=Status.AWAITING, expires=self.clock() + self.s.approval_ttl_s)
+            self.notify(inc)
         elif self.store.claim(inc, Status.OPEN, Status.EXECUTING):
             self.execute(inc, approved=False)
+
+    def _propose(self, inc: str, action: Action, snap: Snapshot, findings: dict | None) -> None:
+        from .github import GitHubError
+        from .gitops import NotApplicable, describe
+
+        what = describe(action, snap)
+        if self.gitops is None:
+            return self._finish(inc, Status.ESCALATED, f"deployed from Git and no GitHub access is configured; "
+                                                       f"suggested change: {what}. {action.reason}")
+        try:
+            url = self.gitops.propose(inc, action, snap, findings)
+        except (NotApplicable, GitHubError) as e:
+            return self._finish(inc, Status.ESCALATED, f"could not open a pull request ({e}); "
+                                                       f"suggested change: {what}. {action.reason}")
+        self.store.audit("controller", "pull_request", inc, {"url": url, "change": what})
+        self._finish(inc, Status.PROPOSED, f"pull request opened: {url} ({what})")
 
     def _decided(self, inc: str, d: Decision) -> None:
         self.store.update(inc, decision=d.model_dump())
@@ -130,13 +148,15 @@ class Engine:
     def execute(self, inc: str, *, approved: bool) -> None:
         row = self.store.get(inc)
         alert, action = Alert(**row["alert"]), Action(**row["action"])
-        planned_limit = self._limit(Snapshot(**row["before"]), action)
+        planned = Snapshot(**row["before"])
         for _ in range(4):
             with self.act:  # one write at a time, so rate limits cannot be raced
-                snap = self.k.snapshot(alert.target)
+                snap = self.k.snapshot(alert.target, full=True)
                 d = check(self.s, action, snap, self.history(alert.target), paused=self.paused())
-                if action.type is ActionType.SET_MEMORY and self._limit(snap, action) != planned_limit:
+                if action.type is ActionType.SET_MEMORY and self._limit(snap, action) != self._limit(planned, action):
                     d = Decision(verdict="deny", reasons=["the memory limit changed since this was planned"])
+                elif snap.generation != planned.generation:
+                    d = Decision(verdict="deny", reasons=["the deployment changed since this was planned"])
                 if d.verdict not in (("allow", "approve") if approved else ("allow",)):
                     self._decided(inc, d)
                     return self._finish(inc, Status.DENIED, "; ".join(d.reasons))
@@ -151,7 +171,7 @@ class Engine:
                     self.store.update(inc, acted=None)
                     return self._finish(inc, Status.FAILED, f"Kubernetes refused the change: {e}")
                 except Ambiguous as e:
-                    if not self._landed(alert.target, inc):
+                    if not self._landed(alert.target, inc, action):
                         return self._finish(inc, Status.UNKNOWN, f"write outcome unclear: {e}")
                     break
             self.sleep(0.5)
@@ -162,6 +182,15 @@ class Engine:
         self._verify(inc, alert, action, snap)
 
     @staticmethod
+    def _ours(snap: Snapshot, inc: str, action: Action, before: Snapshot) -> bool:
+        """Is the deployment still as our change left it? Scaling leaves no stamp, so it is judged by the
+        replica count and by nothing else having changed since (one generation for our write)."""
+        if action.type is ActionType.SCALE:
+            return (snap.replicas == action.replicas and snap.generation <= before.generation + 1
+                    and snap.template_incident == before.template_incident)
+        return snap.template_incident == inc
+
+    @staticmethod
     def _limit(snap: Snapshot, action: Action) -> str | None:
         c = snap.container(action.container or "")
         return c.limit if c else None
@@ -169,23 +198,30 @@ class Engine:
     def _write(self, snap: Snapshot, action: Action, inc: str) -> None:
         if action.type is ActionType.RESTART:
             self.k.restart(snap, action.container, inc)
+        elif action.type is ActionType.ROLLBACK:
+            self.k.rollback(snap, action.images, inc)
+        elif action.type is ActionType.SCALE:
+            self.k.scale(snap, action.replicas, inc)
         else:
             c = snap.container(action.container)
             new = to_mi(action.memory_bytes)
             # keep Guaranteed pods Guaranteed; otherwise leave the owner's request alone
             self.k.set_memory(snap, c.name, new, new if c.request and c.request == c.limit else None, inc)
 
-    def _landed(self, t: Target, inc: str) -> bool:
+    def _landed(self, t: Target, inc: str, action: Action) -> bool:
         for _ in range(3):
             try:
-                return self.k.snapshot(t).template_incident == inc
+                snap = self.k.snapshot(t)
+                if action.type is ActionType.SCALE:
+                    return snap.replicas == action.replicas
+                return snap.template_incident == inc
             except Exception:
                 self.sleep(2)
         return False
 
     # ---------------------------------------------------------------- verify
     def _verify(self, inc: str, alert: Alert, action: Action, before: Snapshot) -> None:
-        ok, why, after, crashing = self._watch(inc, alert)
+        ok, why, after, crashing = self._watch(inc, alert, action, before)
         if after:
             self.store.update(inc, after=after.model_dump(mode="json"))
         if ok:
@@ -194,16 +230,25 @@ class Engine:
             return self._finish(inc, Status.UNKNOWN, why)
         if action.type is ActionType.SET_MEMORY and crashing:
             return self._undo(inc, alert.target, before.container(action.container), action, why)
+        if action.type is ActionType.SCALE:  # never scaled down by us: that power would also let us shrink apps
+            why += f"; left at {action.replicas} replicas (within the owner's maximum), a person should decide"
+        if action.type is ActionType.ROLLBACK:
+            why += "; the previous images did not help either, so this is not just a bad image"
         self._finish(inc, Status.FAILED, why)
 
-    def _watch(self, inc: str, alert: Alert) -> tuple[bool | None, str, Snapshot | None, bool]:
+    @staticmethod
+    def _memory_matters(alert: Alert, action: Action) -> bool:
+        return alert.kind in MEMORY_KINDS or action.type is ActionType.SET_MEMORY
+
+    def _watch(self, inc: str, alert: Alert, action: Action,
+               before: Snapshot) -> tuple[bool | None, str, Snapshot | None, bool]:
         """(healthy?, why, last snapshot, still crashing?). None means we could not tell."""
         snap, errors, end = None, 0, self.clock() + self.s.rollout_timeout_s
         while self.clock() < end:
             snap, errors = self._peek(alert.target, snap, errors)
             if errors > 5:
                 return None, "lost contact with the cluster while verifying", snap, False
-            if snap and snap.template_incident != inc:
+            if snap and not self._ours(snap, inc, action, before):
                 return None, "someone else changed the deployment while verifying", snap, False
             if snap and errors == 0 and snap.rolled_out:
                 break
@@ -212,6 +257,7 @@ class Engine:
             return False, f"rollout did not finish in {self.s.rollout_timeout_s}s", snap, True
 
         base, pods, seen, end = snap.restarts, set(snap.pods), False, self.clock() + self.s.soak_s
+        readings: list[tuple[float, float]] = []
         while self.clock() < end:
             self.sleep(self.s.poll_s)
             snap, errors = self._peek(alert.target, snap, errors)
@@ -219,13 +265,17 @@ class Engine:
                 return None, "lost contact with the cluster while verifying", snap, False
             if errors:
                 continue
-            if snap.template_incident != inc:
+            if not self._ours(snap, inc, action, before):
                 return None, "someone else changed the deployment while verifying", snap, False
             if snap.restarts > base:
                 return False, "containers are still crashing after the change", snap, True
             if set(snap.pods) != pods:  # scaled or rescheduled: start counting from these pods
-                base, pods = snap.restarts, set(snap.pods)
+                base, pods, readings = snap.restarts, set(snap.pods), []
             seen = seen or alert.container in snap.percent
+            if alert.container in snap.percent:
+                readings.append((self.clock(), snap.percent[alert.container]))
+        if not self._memory_matters(alert, action):
+            return True, f"stable for {self.s.soak_s}s: all pods available, no new crashes", snap, False
         if not snap.rolled_out:
             return False, "pods did not stay available", snap, True
         if not seen or alert.container not in snap.percent:
@@ -233,6 +283,13 @@ class Engine:
         pct = snap.percent[alert.container]
         if pct >= self.s.threshold:
             return False, f"memory is still at {pct:.0f}% after {self.s.soak_s}s", snap, False
+        # start-up growth levels off; a leak keeps going. Judge only the second half of the check.
+        mid = end - self.s.soak_s / 2
+        late = [p for t, p in readings if t >= mid]
+        if len(late) >= 2 and late[-1] - late[0] >= self.s.leak_points:
+            return (False, f"memory is still climbing ({late[0]:.0f}% to {late[-1]:.0f}% of the limit in the last "
+                    f"{self.s.soak_s // 2}s), so it will run out again: likely a leak, which needs a code fix",
+                    snap, True)
         return True, f"stable for {self.s.soak_s}s: no crashes, memory at {pct:.0f}% of the limit", snap, False
 
     def _peek(self, t: Target, last: Snapshot | None, errors: int) -> tuple[Snapshot | None, int]:
@@ -267,3 +324,7 @@ class Engine:
         self.store.update(inc, status=st, detail=detail, finished=self.clock())
         self.store.audit("controller", st.value, inc, {"detail": detail})
         log.info("incident %s %s: %s", inc, st.value, detail)
+        try:
+            self.notify(inc)
+        except Exception:
+            log.exception("notify %s", inc)

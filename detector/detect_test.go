@@ -8,7 +8,8 @@ import (
 var (
 	t0  = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	api = Target{"shop", "api"}
-	cfg = Config{Threshold: 85, Sustained: 2, OOMCount: 2, OOMWindow: 10 * time.Minute}
+	cfg = Config{Threshold: 85, Sustained: 2, OOMCount: 2, OOMWindow: 10 * time.Minute, Pending: 90 * time.Second,
+		Unready: 120 * time.Second}
 )
 
 func at(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
@@ -140,4 +141,64 @@ func TestSignatureMatchesController(t *testing.T) {
 	if got != goldenSignature {
 		t.Fatalf("got %s", got)
 	}
+}
+
+func waiting(why string) Sample {
+	return Sample{Target: api, PodUID: "p1", Container: "app", Waiting: why}
+}
+
+func TestBadImageNeedsTwoChecksInARow(t *testing.T) {
+	d := NewDetector(cfg)
+	want(t, d.Evaluate(at(0), []Sample{waiting("ImagePullBackOff")}))
+	got := d.Evaluate(at(10), []Sample{waiting("ImagePullBackOff")})
+	want(t, got, ImagePull)
+	if got[0].Reason != "ImagePullBackOff" {
+		t.Fatalf("reason not passed on: %+v", got[0])
+	}
+}
+
+func TestAPullThatRecoversIsIgnored(t *testing.T) {
+	d := NewDetector(cfg)
+	want(t, d.Evaluate(at(0), []Sample{waiting("ImagePullBackOff")}))
+	want(t, d.Evaluate(at(10), []Sample{waiting("ContainerCreating")}))
+	want(t, d.Evaluate(at(20), []Sample{waiting("ImagePullBackOff")}))
+}
+
+func TestMissingConfigIsAConfigError(t *testing.T) {
+	d := NewDetector(cfg)
+	d.Evaluate(at(0), []Sample{waiting("CreateContainerConfigError")})
+	want(t, d.Evaluate(at(10), []Sample{waiting("CreateContainerConfigError")}), ConfigError)
+}
+
+func TestUnschedulableOnlyAfterTheGracePeriod(t *testing.T) {
+	d := NewDetector(cfg)
+	s := Sample{Target: api, PodUID: "p9", Container: "app", Unschedulable: at(0)}
+	want(t, d.Evaluate(at(30), []Sample{s}))
+	want(t, d.Evaluate(at(95), []Sample{s}), Unschedulable)
+}
+
+func TestStuckRolloutAlerts(t *testing.T) {
+	d := NewDetector(cfg)
+	want(t, d.Evaluate(at(0), []Sample{{Target: api, PodUID: "deployment/u", Container: "app", RolloutStuck: true}}),
+		RolloutStuck)
+}
+
+func TestMostSeriousKindWinsPerContainer(t *testing.T) {
+	d := NewDetector(cfg)
+	stuck := Sample{Target: api, PodUID: "deployment/u", Container: "app", RolloutStuck: true}
+	d.Evaluate(at(0), []Sample{waiting("ImagePullBackOff"), stuck})
+	want(t, d.Evaluate(at(10), []Sample{waiting("ImagePullBackOff"), stuck}), ImagePull)
+}
+
+func TestUnreadyOnlyAfterItLasts(t *testing.T) {
+	d := NewDetector(cfg)
+	s := Sample{Target: api, PodUID: "p1", Container: "app", Unready: at(0)}
+	want(t, d.Evaluate(at(60), []Sample{s}))
+	want(t, d.Evaluate(at(125), []Sample{s}), NotReady)
+}
+
+func TestACrashBeatsUnready(t *testing.T) {
+	d := NewDetector(cfg)
+	s := Sample{Target: api, PodUID: "p1", Container: "app", Unready: at(0), BackOff: true, Restarts: 3}
+	want(t, d.Evaluate(at(200), []Sample{s}), CrashLoop)
 }

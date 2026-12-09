@@ -1,4 +1,4 @@
-# Publishes images and the chart when a version tag is pushed, e.g. v2.0.0
+# Publishes images and the chart when a version tag is pushed, e.g. v3.0.0
 name: release
 on:
   push: {tags: ["v*"]}
@@ -16,8 +16,8 @@ jobs:
       - run: |
           V=${GITHUB_REF_NAME#v}; O=$(echo "$GITHUB_REPOSITORY_OWNER" | tr A-Z a-z)
           for c in controller detector; do
-            docker buildx build --push --platform linux/amd64,linux/arm64 -t ghcr.io/$O/sre-agent-$c:$V $c
+            docker buildx build --push --platform linux/amd64,linux/arm64 -t ghcr.io/$O/nightvigil-$c:$V $c
           done
-          helm package charts/sre-agent --version "$V" --app-version "$V"
+          helm package charts/nightvigil --version "$V" --app-version "$V"
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
-          helm push sre-agent-$V.tgz oci://ghcr.io/$O/charts
+          helm push nightvigil-$V.tgz oci://ghcr.io/$O/charts

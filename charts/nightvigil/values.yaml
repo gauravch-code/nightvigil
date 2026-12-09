@@ -1,0 +1,53 @@
+# Namespaces the agent may look at. Deployments inside still have to opt in with the annotation
+# nightvigil.io/enabled: "true"
+namespaces: []
+
+# observe = record what it would do (start here) | approve = ask a person | auto = act within policy
+mode: observe
+autoMemory: false        # in auto mode, let memory increases run without approval
+memoryCap: 2Gi           # no container is ever raised above this
+threshold: 85            # percent of the memory limit
+
+# Release the kill switch. false keeps everything off until you decide.
+paused: false
+
+# The agents that investigate and choose a fix. Without a provider, every incident goes to a person.
+agents:
+  provider: ""           # gemini | openai | ollama | custom (any OpenAI-compatible chat API)
+  model: gemini-2.5-flash
+  baseUrl: ""            # required for custom; optional for the others
+  apiKeySecret: ""       # name of a Secret in this namespace with the key api-key
+  minIntervalS: 0        # seconds between model calls; about 7 keeps a free tier under its per-minute limit
+  maxSteps: 12           # tool calls the investigator may make per incident
+  readLogs: true         # let the investigator read recent pod logs (redacted, treated as untrusted)
+
+# Telling people. URLs and tokens live in one Secret in this namespace (keys listed below); leave
+# notifySecret empty to send nothing. Messages are written by code and cannot ping channels.
+notify:
+  secret: ""             # keys, all optional: slack-url, discord-url, webhook-url, webhook-secret
+  events: awaiting_approval,escalated,denied,failed,rolled_back,unknown,proposed,resolved
+
+# GitHub: an issue for each incident that needs a person, and pull requests for apps deployed from Git
+# (Argo CD, Flux, a pipeline). Such apps are never changed directly for a lasting fix; with
+# nightvigil.io/git: "owner/repo:path/to/deployment.yaml" on the Deployment the fix becomes a pull request.
+github:
+  tokenSecret: ""        # Secret with the key token: a fine-grained token with Issues and, for the
+                         # repositories below, Contents and Pull requests (read and write)
+  apiUrl: https://api.github.com
+  issuesRepo: ""         # owner/repo for incident issues; empty = no issues
+  repos: []              # owner/repo list Nightvigil may open pull requests in; empty = none
+
+images:
+  controller: ghcr.io/gauravch-code/nightvigil-controller:3.0.0
+  detector: ghcr.io/gauravch-code/nightvigil-detector:3.0.0
+  pullPolicy: IfNotPresent
+
+persistence:
+  enabled: true
+  size: 256Mi
+
+# Make the Kubernetes API server itself reject any change from this agent beyond what each app's owner allows.
+admissionPolicy: true
+
+extraEnv: {}             # e.g. NV_SOAK_S: "30"
+detectorEnv: {}

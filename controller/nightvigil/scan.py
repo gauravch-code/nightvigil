@@ -7,8 +7,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .config import Settings
-from .models import Alert, AlertKind, Container, Snapshot, Target, parse_bytes
-from .policy import History, candidates
+from .models import MI, Container, Snapshot, Target, parse_bytes, to_mi
+from .policy import cap_for
 
 
 @dataclass
@@ -23,21 +23,30 @@ class Finding:
     suggestion: str
 
 
+def _more(s: Settings, snap: Snapshot, c: Container) -> str:
+    try:
+        cur, cap = c.limit_bytes, cap_for(s, snap)
+    except ValueError:
+        return "check the memory limit; it could not be read"
+    if cur is None:
+        return "set a memory limit"
+    new = min(int(cur * s.max_factor), cap) // MI * MI
+    return f"raise the limit to {to_mi(new)}" if new > cur else f"already at the {to_mi(cap)} cap; a person should look"
+
+
 def judge(s: Settings, snap: Snapshot, c: Container, restarts: int, oom: int, backoff: bool) -> Finding | None:
     pct = snap.percent.get(c.name)
     problem = suggestion = ""
-    kind: AlertKind | None = None
     if oom:
-        problem, kind = f"OOM-killed in {oom} pod(s)", AlertKind.OOM_KILLED
+        problem, suggestion = f"OOM-killed in {oom} pod(s)", _more(s, snap, c)
     elif backoff:
-        problem, kind = "crash loop, not memory", AlertKind.CRASH_LOOP
+        problem = "crash loop, not memory"
+        suggestion = "a person should read the logs of the previous run; more memory will not help"
     elif pct is not None and pct >= s.threshold:
-        problem, kind = f"at {pct:.0f}% of its limit", AlertKind.MEMORY_PRESSURE
+        problem = f"at {pct:.0f}% of its limit"
+        suggestion = "a restart may help for a while; if it keeps climbing, " + _more(s, snap, c)
     elif c.limit is None:
         problem, suggestion = "no memory limit", "one leak can take the whole node down; set a limit"
-    if kind:
-        a = candidates(s, Alert(target=snap.target, container=c.name, kind=kind), snap, History())[0]
-        suggestion = a.reason
     return Finding(snap.target, c.name, c.limit, pct, restarts, oom, problem, suggestion) if problem else None
 
 
@@ -87,10 +96,10 @@ def run(namespaces: list[str], threshold: float, cap: str) -> None:
     try:
         seen, found, notes = scan(KubeCluster("unused"), s, namespaces)
     except ApiException as e:
-        raise SystemExit(f"sre-agent: the cluster said {e.status} {e.reason}; scan needs get/list on deployments "
+        raise SystemExit(f"nightvigil: the cluster said {e.status} {e.reason}; scan needs get/list on deployments "
                          "and pods") from None
     except Exception as e:
-        raise SystemExit(f"sre-agent: cannot reach the cluster ({type(e).__name__}); check your kubeconfig") from None
+        raise SystemExit(f"nightvigil: cannot reach the cluster ({type(e).__name__}); check your kubeconfig") from None
     for f in found:
         pct = "-" if f.percent is None else f"{f.percent:.0f}%"
         print(f"{f.target} / {f.container}\n    {f.problem}  (limit {f.limit or 'none'}, now {pct}, "

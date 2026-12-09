@@ -1,4 +1,4 @@
-module github.com/gauravch-code/Agentic-SRE-Pipeline/detector
+module github.com/gauravch-code/nightvigil/detector
 
 go 1.25.0
 

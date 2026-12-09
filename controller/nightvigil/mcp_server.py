@@ -9,7 +9,7 @@ from mcp.server.mcpserver import MCPServer
 
 from .cli import call
 
-mcp = MCPServer("sre-agent")
+mcp = MCPServer("nightvigil")
 
 
 @mcp.tool()
