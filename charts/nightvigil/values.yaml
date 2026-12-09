@@ -38,8 +38,8 @@ github:
   repos: []              # owner/repo list Nightvigil may open pull requests in; empty = none
 
 images:
-  controller: ghcr.io/gauravch-code/nightvigil-controller:2.0.0
-  detector: ghcr.io/gauravch-code/nightvigil-detector:2.0.0
+  controller: ghcr.io/gauravch-code/nightvigil-controller:3.0.0
+  detector: ghcr.io/gauravch-code/nightvigil-detector:3.0.0
   pullPolicy: IfNotPresent
 
 persistence:

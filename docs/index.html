@@ -30,9 +30,10 @@ ul{padding-left:20px;max-width:68ch}li{margin:4px 0}summary{cursor:pointer;margi
 </head>
 <body>
 <main>
+<p class="note"><strong>These are the version 2 results.</strong> Version 3 picks fixes with agents and handles more than memory: <a href="https://github.com/gauravch-code/nightvigil/blob/main/docs/BENCHMARK.md">see its benchmark</a>.</p>
 <h1>A Kubernetes memory fixer that has to prove its fix worked</h1>
 <p class="lead">It may restart an app or raise its memory limit, and only inside limits set in code. Then it measures for a minute, undoes a raise that did not help, and asks a person when it is not sure.</p>
-<p><a href="https://github.com/gauravch-code/Agentic-SRE-Pipeline">Source code</a> · <a href="https://github.com/gauravch-code/Agentic-SRE-Pipeline/blob/main/docs/THREAT_MODEL.md">Threat model</a> · <a href="https://github.com/gauravch-code/Agentic-SRE-Pipeline/blob/main/docs/RESULTS.md">How this was measured</a></p>
+<p><a href="https://github.com/gauravch-code/nightvigil">Source code</a> · <a href="https://github.com/gauravch-code/nightvigil/blob/main/docs/THREAT_MODEL.md">Threat model</a> · <a href="https://github.com/gauravch-code/nightvigil/blob/main/docs/RESULTS.md">How this was measured</a></p>
 
 <h2>Share of requests that succeeded</h2>
 <p class="note">Each fault ran for ten minutes per round, with and without the agent at the same time. Bars show the median round. <strong>I injected these faults on a one-node cluster on a laptop. They are not production incidents</strong>, and six faults I picked say nothing about how often it would help in real life.</p>
@@ -49,7 +50,7 @@ ul{padding-left:20px;max-width:68ch}li{margin:4px 0}summary{cursor:pointer;margi
 
 <h2>Try the read-only check</h2>
 <p>Lists apps that are killed for memory or close to it. It needs viewer rights, installs nothing in your cluster and sends nothing anywhere.</p>
-<pre>uvx --from "git+https://github.com/gauravch-code/Agentic-SRE-Pipeline#subdirectory=controller" \
+<pre>uvx --from "git+https://github.com/gauravch-code/nightvigil#subdirectory=controller" \
   nightvigil scan -n YOUR_NAMESPACE</pre>
 </main>
 <div id="tip" role="status"></div>

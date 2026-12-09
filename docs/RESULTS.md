@@ -1,4 +1,7 @@
-# Fault-injection results
+# Fault-injection results (version 2)
+
+> These are the results of version 2.0, which fixed memory with fixed rules. For version 3 with agents, see
+> [the benchmark](BENCHMARK.md), which also compares the two.
 
 5 rounds of 10 minutes. In each round every fault ran twice at the same time, on the same node: once with the agent and once with plain Kubernetes. Availability is the share of one-per-second HTTP requests that succeeded. Ranges are the lowest and highest round.
 

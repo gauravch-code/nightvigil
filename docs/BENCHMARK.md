@@ -8,7 +8,7 @@ said about itself.
 | Setup | What it is |
 |---|---|
 | **plain** | Kubernetes alone. It restarts crashed containers and does nothing else. |
-| **v2** | Nightvigil 2.0.0 exactly as released (public images): fixed rules, memory and restart only. |
+| **v2** | Version 2.0.0 (then called sre-agent) exactly as released (public images): fixed rules, memory and restart only. |
 | **agents** | This version: an investigator and a fixer agent (`gpt-4.1-mini`), every fix the owner allows (restart, memory, rollback, scale up to 3). |
 
 All three run in auto mode. Reproduce with `lab/benchmark.py` (see the top of the file); raw results are in
